@@ -10,13 +10,17 @@ import '../../providers/workbench_providers.dart';
 import '../shared/workbench_widgets.dart';
 
 final tripsListProvider = FutureProvider.autoDispose<List<TripRow>>((ref) {
-  return ref.watch(databaseProvider).select(ref.watch(databaseProvider).trips).get();
+  return ref
+      .watch(databaseProvider)
+      .select(ref.watch(databaseProvider).trips)
+      .get();
 });
 
 final tripExpensesListProvider =
     FutureProvider.autoDispose.family<List<TripExpenseRow>, String>((ref, tripId) {
   final db = ref.watch(databaseProvider);
-  return (db.select(db.tripExpenses)..where((e) => e.tripId.equals(tripId))).get();
+  return (db.select(db.tripExpenses)..where((e) => e.tripId.equals(tripId)))
+      .get();
 });
 
 class TripsScreen extends ConsumerWidget {
@@ -157,15 +161,19 @@ class _TripCard extends ConsumerWidget {
               children: [
                 Expanded(
                   child: Text(
-                    trip.name,
+                    trip.isSettled ? '${trip.name} (Settled)' : trip.name,
                     style: Theme.of(context).textTheme.titleMedium,
                   ),
                 ),
-                TextButton.icon(
+                TextButton(
                   onPressed: () =>
                       _addExpenseDialog(context, ref, participants),
-                  icon: const Icon(Icons.add, size: 18),
-                  label: const Text('Add Expense'),
+                  child: const Text('Expense'),
+                ),
+                TextButton(
+                  onPressed: () =>
+                      _recordSettlementDialog(context, ref, participants),
+                  child: const Text('Settle'),
                 ),
               ],
             ),
@@ -178,26 +186,31 @@ class _TripCard extends ConsumerWidget {
               data: (expenses) {
                 var fullPaidPaise = 0;
                 var personalSharePaise = 0;
-                var netOwedToYouPaise = 0;
+                var settlementsPaise = 0;
+                final netPerParticipant = <String, int>{
+                  for (final p in participants) p: 0,
+                };
 
                 for (final e in expenses) {
-                  fullPaidPaise += e.totalPaise;
-                  if (!e.isSettlement) {
+                  if (e.isSettlement) {
+                    settlementsPaise += e.totalPaise;
+                  } else {
+                    fullPaidPaise += e.totalPaise;
                     personalSharePaise += e.personalSharePaise;
                   }
                   final shares = Map<String, dynamic>.from(
                     jsonDecode(e.sharesJson) as Map,
                   );
-                  if (e.paidBy == 'You') {
-                    for (final entry in shares.entries) {
-                      if (entry.key != 'You') {
-                        netOwedToYouPaise += (entry.value as num).toInt();
-                      }
-                    }
-                  } else if (shares.containsKey('You')) {
-                    netOwedToYouPaise -= (shares['You'] as num).toInt();
+                  netPerParticipant[e.paidBy] =
+                      (netPerParticipant[e.paidBy] ?? 0) + e.totalPaise;
+                  for (final entry in shares.entries) {
+                    netPerParticipant[entry.key] =
+                        (netPerParticipant[entry.key] ?? 0) -
+                            (entry.value as num).toInt();
                   }
                 }
+
+                final yourNet = netPerParticipant['You'] ?? 0;
 
                 return Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
@@ -219,13 +232,55 @@ class _TripCard extends ConsumerWidget {
                     Row(
                       mainAxisAlignment: MainAxisAlignment.spaceBetween,
                       children: [
-                        const Text('Others Owe You (Net)'),
-                        AmountText(
-                          netOwedToYouPaise,
-                          showPlusForPositive: true,
-                        ),
+                        const Text('Recorded Settlements'),
+                        AmountText(settlementsPaise),
                       ],
                     ),
+                    Row(
+                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                      children: [
+                        const Text('Your Net Balance'),
+                        AmountText(yourNet, showPlusForPositive: true),
+                      ],
+                    ),
+                    if (expenses.isNotEmpty) ...[
+                      const Divider(height: 20),
+                      ExpansionTile(
+                        tilePadding: EdgeInsets.zero,
+                        title: Text(
+                          'Split Report & Entries (${expenses.length})',
+                        ),
+                        children: [
+                          ...netPerParticipant.entries.map(
+                            (p) => ListTile(
+                              dense: true,
+                              title: Text(p.key),
+                              trailing: AmountText(
+                                p.value,
+                                showPlusForPositive: true,
+                              ),
+                            ),
+                          ),
+                          const Divider(),
+                          ...expenses.map(
+                            (e) => ListTile(
+                              dense: true,
+                              title: Text(
+                                e.isSettlement
+                                    ? 'Settlement: ${e.title}'
+                                    : e.title,
+                              ),
+                              subtitle: Text(
+                                e.isSettlement
+                                    ? 'Paid By ${e.paidBy}'
+                                    : 'Paid By ${e.paidBy} · Personal ${MoneyFormat.formatPaise(e.personalSharePaise)}',
+                              ),
+                              trailing: AmountText(e.totalPaise),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ],
                   ],
                 );
               },
@@ -355,6 +410,115 @@ class _TripCard extends ConsumerWidget {
     ref.invalidate(tripExpensesListProvider(trip.id));
     if (context.mounted) {
       WorkbenchFeedback.show(context, 'Trip Expense Recorded');
+    }
+  }
+
+  Future<void> _recordSettlementDialog(
+    BuildContext context,
+    WidgetRef ref,
+    List<String> participants,
+  ) async {
+    if (participants.length < 2) {
+      WorkbenchFeedback.show(
+        context,
+        'Need At Least Two Participants To Settle',
+        isError: true,
+      );
+      return;
+    }
+    var fromParticipant = participants.last;
+    var toParticipant = participants.first;
+    final amountCtrl = TextEditingController();
+
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setState) => AlertDialog(
+          title: const Text('Record Settlement'),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              DropdownButtonFormField<String>(
+                initialValue: fromParticipant,
+                decoration: const InputDecoration(
+                  labelText: 'Paid By',
+                  border: OutlineInputBorder(),
+                ),
+                items: participants
+                    .map((p) => DropdownMenuItem(value: p, child: Text(p)))
+                    .toList(),
+                onChanged: (v) =>
+                    setState(() => fromParticipant = v ?? fromParticipant),
+              ),
+              const SizedBox(height: 12),
+              DropdownButtonFormField<String>(
+                initialValue: toParticipant,
+                decoration: const InputDecoration(
+                  labelText: 'Received By',
+                  border: OutlineInputBorder(),
+                ),
+                items: participants
+                    .map((p) => DropdownMenuItem(value: p, child: Text(p)))
+                    .toList(),
+                onChanged: (v) =>
+                    setState(() => toParticipant = v ?? toParticipant),
+              ),
+              const SizedBox(height: 12),
+              TextField(
+                controller: amountCtrl,
+                keyboardType:
+                    const TextInputType.numberWithOptions(decimal: true),
+                decoration: const InputDecoration(
+                  labelText: 'Settlement Amount (₹)',
+                  border: OutlineInputBorder(),
+                ),
+              ),
+            ],
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx, false),
+              child: const Text('Cancel'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.pop(ctx, true),
+              child: const Text('Record Settlement'),
+            ),
+          ],
+        ),
+      ),
+    );
+    if (ok != true || !context.mounted) return;
+    final amountPaise = MoneyFormat.parseRupeesToPaise(amountCtrl.text);
+    if (amountPaise == null ||
+        amountPaise <= 0 ||
+        fromParticipant == toParticipant) {
+      WorkbenchFeedback.show(
+        context,
+        'Select Distinct Participants And A Valid Amount',
+        isError: true,
+      );
+      return;
+    }
+
+    final now = ref.read(clockProvider).now().toUtc();
+    final db = ref.read(databaseProvider);
+    await db.into(db.tripExpenses).insert(
+          TripExpensesCompanion(
+            id: Value('tset_${now.microsecondsSinceEpoch}'),
+            tripId: Value(trip.id),
+            title: Value('$fromParticipant → $toParticipant'),
+            totalPaise: Value(amountPaise),
+            personalSharePaise: const Value(0),
+            paidBy: Value(fromParticipant),
+            sharesJson: Value(jsonEncode({toParticipant: amountPaise})),
+            createdAt: Value(now),
+            isSettlement: const Value(true),
+          ),
+        );
+    ref.invalidate(tripExpensesListProvider(trip.id));
+    if (context.mounted) {
+      WorkbenchFeedback.show(context, 'Settlement Recorded');
     }
   }
 }

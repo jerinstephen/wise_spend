@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../core/money.dart';
 import '../../core/time_utils.dart';
 import '../../domain/models/financial_models.dart';
 import '../../providers/workbench_providers.dart';
@@ -27,15 +28,46 @@ class _ActivityScreenState extends ConsumerState<ActivityScreen> {
   Widget build(BuildContext context) {
     final filter = ref.watch(activityFilterProvider);
     final txnsAsync = ref.watch(activityTransactionsProvider);
+    final snapshot = ref.watch(ledgerSnapshotProvider).asData?.value;
     final loc = WorkbenchTime.istLocation();
+    final now = WorkbenchTime.now(loc, ref.read(clockProvider));
+
+    final hasActiveFilters = filter.flow != null ||
+        filter.searchQuery.isNotEmpty ||
+        filter.year != null ||
+        filter.category != null ||
+        filter.accountId != null;
 
     return Scaffold(
       appBar: AppBar(
         title: const Text('Activity'),
         actions: [
-          if (filter.flow != null ||
-              filter.searchQuery.isNotEmpty ||
-              filter.year != null)
+          IconButton(
+            tooltip: 'Filter By Day',
+            icon: const Icon(Icons.calendar_today_outlined),
+            onPressed: () async {
+              final picked = await showDatePicker(
+                context: context,
+                initialDate: now,
+                firstDate: DateTime(2020),
+                lastDate: DateTime(now.year + 1),
+                helpText: 'Browse Day',
+              );
+              if (picked == null || !context.mounted) return;
+              ref.read(activityFilterProvider.notifier).update(
+                    filter.copyWith(
+                      year: picked.year,
+                      month: picked.month,
+                      day: picked.day,
+                    ),
+                  );
+              WorkbenchFeedback.show(
+                context,
+                'Showing ${picked.day}/${picked.month}/${picked.year}',
+              );
+            },
+          ),
+          if (hasActiveFilters)
             TextButton(
               onPressed: () {
                 _searchController.clear();
@@ -44,7 +76,7 @@ class _ActivityScreenState extends ConsumerState<ActivityScreen> {
                     );
                 WorkbenchFeedback.show(context, 'Activity Filters Cleared');
               },
-              child: const Text('Clear Filters'),
+              child: const Text('Clear'),
             ),
         ],
       ),
@@ -72,6 +104,48 @@ class _ActivityScreenState extends ConsumerState<ActivityScreen> {
             child: Row(
               children: [
                 FilterChip(
+                  label: const Text('All Dates'),
+                  selected: filter.year == null,
+                  onSelected: (_) {
+                    ref.read(activityFilterProvider.notifier).update(
+                          filter.copyWith(clearPeriod: true),
+                        );
+                  },
+                ),
+                const SizedBox(width: 8),
+                FilterChip(
+                  label: const Text('Today'),
+                  selected: filter.year == now.year &&
+                      filter.month == now.month &&
+                      filter.day == now.day,
+                  onSelected: (_) {
+                    ref.read(activityFilterProvider.notifier).update(
+                          filter.copyWith(
+                            year: now.year,
+                            month: now.month,
+                            day: now.day,
+                          ),
+                        );
+                  },
+                ),
+                const SizedBox(width: 8),
+                FilterChip(
+                  label: const Text('This Month'),
+                  selected: filter.year == now.year &&
+                      filter.month == now.month &&
+                      filter.day == null,
+                  onSelected: (_) {
+                    ref.read(activityFilterProvider.notifier).update(
+                          filter.copyWith(
+                            year: now.year,
+                            month: now.month,
+                            clearDay: true,
+                          ),
+                        );
+                  },
+                ),
+                const SizedBox(width: 8),
+                FilterChip(
                   label: const Text('All Flows'),
                   selected: filter.flow == null,
                   onSelected: (_) {
@@ -98,19 +172,51 @@ class _ActivityScreenState extends ConsumerState<ActivityScreen> {
               ],
             ),
           ),
+          if (snapshot != null && snapshot.transferSuggestions.isNotEmpty)
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
+              child: Card(
+                child: ListTile(
+                  leading: const Icon(Icons.swap_horiz),
+                  title: Text(
+                    'Possible Transfer (${MoneyFormat.formatPaise(snapshot.transferSuggestions.first.amountPaise)})',
+                  ),
+                  subtitle: const Text(
+                    'Matching Debit & Credit Found Across Accounts',
+                  ),
+                  trailing: FilledButton.tonal(
+                    onPressed: () async {
+                      final s = snapshot.transferSuggestions.first;
+                      await ref
+                          .read(workbenchStoreProvider)
+                          .confirmTransferPair(
+                            debitTransactionId: s.debitTransactionId,
+                            creditTransactionId: s.creditTransactionId,
+                          );
+                      await ref.read(ledgerSnapshotProvider.notifier).refresh();
+                      ref.invalidate(activityTransactionsProvider);
+                      if (context.mounted) {
+                        WorkbenchFeedback.show(
+                          context,
+                          'Confirmed Own-Account Transfer',
+                        );
+                      }
+                    },
+                    child: const Text('Confirm'),
+                  ),
+                ),
+              ),
+            ),
           Expanded(
             child: txnsAsync.when(
               skipLoadingOnReload: true,
               data: (items) {
                 if (items.isEmpty) {
-                  final hasFilter = filter.flow != null ||
-                      filter.searchQuery.isNotEmpty ||
-                      filter.year != null;
                   return Center(
                     child: Padding(
                       padding: const EdgeInsets.all(24),
                       child: Text(
-                        hasFilter
+                        hasActiveFilters
                             ? 'No Matching Payments Found For Selected Filters.'
                             : 'No Payments Recorded Yet.',
                         textAlign: TextAlign.center,
@@ -146,8 +252,7 @@ class _ActivityScreenState extends ConsumerState<ActivityScreen> {
                                   : txn.amountPaise,
                               useTrueMinusForPositive:
                                   txn.flow == FlowType.spend,
-                              showPlusForPositive:
-                                  txn.flow == FlowType.income,
+                              showPlusForPositive: txn.flow == FlowType.income,
                               debtHighlight: txn.flow == FlowType.spend,
                               style: Theme.of(context).textTheme.titleMedium,
                             ),

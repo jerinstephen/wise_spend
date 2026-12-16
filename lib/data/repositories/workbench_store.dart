@@ -22,6 +22,10 @@ class WorkbenchPreferences {
     this.biometricEnabled = false,
     this.proEntitlementActive = false,
     this.lastSyncAt,
+    this.nextPaydayAt,
+    this.categoryBudgetsPaise = const {},
+    this.contactsOptIn = false,
+    this.expenseLocationOptIn = false,
   });
 
   final int weeklyLimitPaise;
@@ -34,6 +38,10 @@ class WorkbenchPreferences {
   final bool biometricEnabled;
   final bool proEntitlementActive;
   final DateTime? lastSyncAt;
+  final DateTime? nextPaydayAt;
+  final Map<String, int> categoryBudgetsPaise;
+  final bool contactsOptIn;
+  final bool expenseLocationOptIn;
 }
 
 /// Coordinates Drift persistence, serialized journal mutations, saved summaries,
@@ -74,6 +82,15 @@ class WorkbenchStore {
         : (jsonDecode(weeklyCatsRaw) as List<dynamic>)
             .map((e) => e.toString())
             .toSet();
+    final budgetsRaw = map['categoryBudgetsJson'];
+    final categoryBudgets = <String, int>{};
+    if (budgetsRaw != null && budgetsRaw.isNotEmpty) {
+      final decoded = jsonDecode(budgetsRaw) as Map<String, dynamic>;
+      for (final entry in decoded.entries) {
+        final v = (entry.value as num?)?.toInt();
+        if (v != null && v > 0) categoryBudgets[entry.key] = v;
+      }
+    }
     return WorkbenchPreferences(
       weeklyLimitPaise:
           int.tryParse(map['weeklyLimitPaise'] ?? '') ?? 500000,
@@ -89,6 +106,12 @@ class WorkbenchStore {
       lastSyncAt: map['lastSyncAt'] != null
           ? DateTime.tryParse(map['lastSyncAt']!)
           : null,
+      nextPaydayAt: map['nextPaydayAt'] != null
+          ? DateTime.tryParse(map['nextPaydayAt']!)
+          : null,
+      categoryBudgetsPaise: categoryBudgets,
+      contactsOptIn: map['contactsOptIn'] == 'true',
+      expenseLocationOptIn: map['expenseLocationOptIn'] == 'true',
     );
   }
 
@@ -467,6 +490,87 @@ class WorkbenchStore {
               isUncertainMatch: Value(item.isUncertainMatch),
             ),
           );
+      _revision++;
+    });
+  }
+
+  Future<void> deleteCommitment(String id) {
+    return _serializeWrite(() async {
+      await (db.delete(db.commitments)..where((c) => c.id.equals(id))).go();
+      _revision++;
+    });
+  }
+
+  Future<void> addBalanceObservation(BalanceObservation obs) {
+    return _serializeWrite(() async {
+      await db.into(db.balanceObservations).insertOnConflictUpdate(
+            BalanceObservationsCompanion(
+              id: Value(obs.id),
+              accountId: Value(obs.accountId),
+              observedAt: Value(obs.observedAt.toUtc()),
+              balancePaise: Value(obs.balancePaise),
+              availableCreditPaise: Value(obs.availableCreditPaise),
+              sourceId: Value(obs.sourceId),
+              isValid: Value(obs.isValid),
+            ),
+          );
+      _revision++;
+    });
+  }
+
+  Future<void> saveCardStatement(CardStatement stmt) {
+    return _serializeWrite(() async {
+      await db.into(db.cardStatements).insertOnConflictUpdate(
+            CardStatementsCompanion(
+              id: Value(stmt.id),
+              cardAccountId: Value(stmt.cardAccountId),
+              cycleStart: Value(stmt.cycleStart.toUtc()),
+              cycleClose: Value(stmt.cycleClose.toUtc()),
+              dueDate: Value(stmt.dueDate.toUtc()),
+              statementBalancePaise: Value(stmt.statementBalancePaise),
+              minimumDuePaise: Value(stmt.minimumDuePaise),
+              aprBps: Value(stmt.aprBps),
+            ),
+          );
+      _revision++;
+    });
+  }
+
+  Future<void> confirmTransferPair({
+    required String debitTransactionId,
+    required String creditTransactionId,
+  }) {
+    return _serializeWrite(() async {
+      await db.transaction(() async {
+        final debitRow = await (db.select(db.transactions)
+              ..where((t) => t.id.equals(debitTransactionId)))
+            .getSingleOrNull();
+        final creditRow = await (db.select(db.transactions)
+              ..where((t) => t.id.equals(creditTransactionId)))
+            .getSingleOrNull();
+        if (debitRow != null && creditRow != null) {
+          final updatedDebit = WorkbenchDatabase.transactionFromRow(debitRow)
+              .copyWith(
+            flow: FlowType.transfer,
+            category: 'Transfers',
+            linkedAccountId: creditRow.accountId,
+            hasExplicitUserChoice: true,
+          );
+          final updatedCredit = WorkbenchDatabase.transactionFromRow(creditRow)
+              .copyWith(
+            flow: FlowType.transfer,
+            category: 'Transfers',
+            linkedAccountId: debitRow.accountId,
+            hasExplicitUserChoice: true,
+          );
+          await db.into(db.transactions).insertOnConflictUpdate(
+                WorkbenchDatabase.transactionToCompanion(updatedDebit),
+              );
+          await db.into(db.transactions).insertOnConflictUpdate(
+                WorkbenchDatabase.transactionToCompanion(updatedCredit),
+              );
+        }
+      });
       _revision++;
     });
   }

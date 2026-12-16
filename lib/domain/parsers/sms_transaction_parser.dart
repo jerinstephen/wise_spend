@@ -37,7 +37,7 @@ class SmsTransactionParser {
     caseSensitive: false,
   );
   static final RegExp _payeeRegex = RegExp(
-    r'(?:\bat\b|\bto\b|\btowards\b|\binfo\b[:\-]?)\s+([A-Za-z0-9@._&\-\s]{2,36}?)(?=\s+(?:on|via|ref|upi|avl|bal|not|if|\.|,|$))',
+    r'(?:\bat\b|\bto\b|\btowards\b|\binfo\b[:\-]?)\s+([A-Za-z0-9@._&\-\s]{2,36}?)(?=\s+(?:on|via|ref|upi|avl|bal|not|if)\b|[.,](?:\s|$)|$)',
     caseSensitive: false,
   );
 

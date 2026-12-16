@@ -5,9 +5,11 @@ import 'package:clock/clock.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:timezone/timezone.dart' as tz;
 
 import '../core/flavor.dart';
 import '../core/time_utils.dart';
+import '../data/billing/billing_service.dart';
 import '../data/database/workbench_database.dart';
 import '../data/repositories/workbench_store.dart';
 import '../data/security/backup_service.dart';
@@ -58,6 +60,12 @@ final securityServiceProvider = Provider<SecurityService>((ref) {
 
 final backupServiceProvider = Provider<BackupService>((ref) {
   return BackupService();
+});
+
+final billingServiceProvider = Provider<BillingService>((ref) {
+  final svc = BillingService();
+  ref.onDispose(svc.dispose);
+  return svc;
 });
 
 final widgetUpdaterProvider = Provider<WidgetUpdater>((ref) {
@@ -173,6 +181,46 @@ class PreferencesNotifier extends AsyncNotifier<WorkbenchPreferences> {
     await ref
         .read(workbenchStoreProvider)
         .setPreference('proEntitlementActive', active.toString());
+    ref.invalidateSelf();
+    await future;
+  }
+
+  Future<void> setPaydayDate(DateTime? date) async {
+    await ref
+        .read(workbenchStoreProvider)
+        .setPreference('nextPaydayAt', date?.toUtc().toIso8601String() ?? '');
+    ref.invalidateSelf();
+    await future;
+  }
+
+  Future<void> setCategoryBudget(String category, int limitPaise) async {
+    final current = Map<String, int>.from(
+      (await future).categoryBudgetsPaise,
+    );
+    if (limitPaise <= 0) {
+      current.remove(category);
+    } else {
+      current[category] = limitPaise;
+    }
+    await ref
+        .read(workbenchStoreProvider)
+        .setPreference('categoryBudgetsJson', jsonEncode(current));
+    ref.invalidateSelf();
+    await future;
+  }
+
+  Future<void> setContactsOptIn(bool enabled) async {
+    await ref
+        .read(workbenchStoreProvider)
+        .setPreference('contactsOptIn', enabled.toString());
+    ref.invalidateSelf();
+    await future;
+  }
+
+  Future<void> setExpenseLocationOptIn(bool enabled) async {
+    await ref
+        .read(workbenchStoreProvider)
+        .setPreference('expenseLocationOptIn', enabled.toString());
     ref.invalidateSelf();
     await future;
   }
@@ -310,15 +358,19 @@ class ActivityFilter {
     this.searchQuery = '',
     this.flow,
     this.category,
+    this.accountId,
     this.year,
     this.month,
+    this.day,
   });
 
   final String searchQuery;
   final FlowType? flow;
   final String? category;
+  final String? accountId;
   final int? year;
   final int? month;
+  final int? day;
 
   ActivityFilter copyWith({
     String? searchQuery,
@@ -326,16 +378,22 @@ class ActivityFilter {
     bool clearFlow = false,
     String? category,
     bool clearCategory = false,
+    String? accountId,
+    bool clearAccount = false,
     int? year,
     int? month,
+    int? day,
+    bool clearDay = false,
     bool clearPeriod = false,
   }) {
     return ActivityFilter(
       searchQuery: searchQuery ?? this.searchQuery,
       flow: clearFlow ? null : (flow ?? this.flow),
       category: clearCategory ? null : (category ?? this.category),
+      accountId: clearAccount ? null : (accountId ?? this.accountId),
       year: clearPeriod ? null : (year ?? this.year),
       month: clearPeriod ? null : (month ?? this.month),
+      day: (clearPeriod || clearDay) ? null : (day ?? this.day),
     );
   }
 }
@@ -361,7 +419,11 @@ final activityTransactionsProvider =
 
   DateTime? start;
   DateTime? end;
-  if (filter.year != null && filter.month != null) {
+  if (filter.year != null && filter.month != null && filter.day != null) {
+    final dayStart = tz.TZDateTime(loc, filter.year!, filter.month!, filter.day!);
+    start = dayStart.toUtc();
+    end = tz.TZDateTime(loc, filter.year!, filter.month!, filter.day! + 1).toUtc();
+  } else if (filter.year != null && filter.month != null) {
     start = WorkbenchTime.startOfMonth(loc, filter.year!, filter.month!).toUtc();
     end = WorkbenchTime.nextMonthStart(loc, filter.year!, filter.month!).toUtc();
   }
@@ -372,6 +434,7 @@ final activityTransactionsProvider =
     searchQuery: filter.searchQuery,
     flow: filter.flow,
     category: filter.category,
+    accountId: filter.accountId,
     limit: 50,
   );
 });

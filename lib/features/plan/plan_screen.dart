@@ -4,6 +4,7 @@ import 'package:go_router/go_router.dart';
 
 import '../../core/money.dart';
 import '../../core/time_utils.dart';
+import '../../domain/models/financial_models.dart';
 import '../../providers/workbench_providers.dart';
 import '../shared/workbench_widgets.dart';
 
@@ -52,6 +53,28 @@ class PlanScreen extends ConsumerWidget {
               : 0.0;
           final comm = snapshot.commitmentEvaluation;
           final weekly = snapshot.weeklyAllowance;
+          final budgets = prefs?.categoryBudgetsPaise ?? const {};
+
+          // Payday planning math using integer paise division
+          final paydayUtc = prefs?.nextPaydayAt;
+          final paydayLocal = paydayUtc != null
+              ? WorkbenchTime.startOfDay(WorkbenchTime.toLocal(paydayUtc, loc))
+              : null;
+          final todayStart = WorkbenchTime.startOfDay(now);
+          final daysToPayday = paydayLocal != null
+              ? (paydayLocal.difference(todayStart).inDays).clamp(1, 365)
+              : null;
+          final dailySafePaise = (daysToPayday != null &&
+                  comm.afterCommitmentsPaise != null &&
+                  comm.afterCommitmentsPaise! > 0)
+              ? comm.afterCommitmentsPaise! ~/ daysToPayday
+              : null;
+
+          final categories = {
+            ...snapshot.categoryBreakdown.keys,
+            ...budgets.keys,
+          }.toList()
+            ..sort();
 
           return ListView(
             padding: const EdgeInsets.all(16),
@@ -116,6 +139,33 @@ class PlanScreen extends ConsumerWidget {
               ),
               const SizedBox(height: 12),
               SummaryMetricCard(
+                title: 'Payday Planning',
+                subtitle: paydayLocal == null
+                    ? 'Set Your Next Payday To Calculate Daily Safe Pace'
+                    : '$daysToPayday Days Until ${paydayLocal.day}/${paydayLocal.month}/${paydayLocal.year}',
+                trailing: TextButton(
+                  onPressed: () => _pickPayday(context, ref, paydayLocal ?? now),
+                  child: Text(paydayLocal == null ? 'Set Payday' : 'Change'),
+                ),
+                child: dailySafePaise != null
+                    ? Row(
+                        children: [
+                          AmountText(
+                            dailySafePaise,
+                            style: Theme.of(context).textTheme.titleLarge,
+                          ),
+                          const Text(' / Day Safe Pace'),
+                        ],
+                      )
+                    : Text(
+                        paydayLocal == null
+                            ? 'Payday Not Configured'
+                            : 'Daily Pace Unavailable',
+                        style: Theme.of(context).textTheme.titleMedium,
+                      ),
+              ),
+              const SizedBox(height: 12),
+              SummaryMetricCard(
                 title: 'Weekly Allowance',
                 subtitle: 'Resets Every Monday With No Carryover',
                 trailing: TextButton(
@@ -137,31 +187,100 @@ class PlanScreen extends ConsumerWidget {
                 ),
               ),
               const SizedBox(height: 16),
-              Text(
-                'Category Spending This Month',
-                style: Theme.of(context).textTheme.titleMedium,
+              Row(
+                children: [
+                  Expanded(
+                    child: Text(
+                      'Category Budgets',
+                      style: Theme.of(context).textTheme.titleMedium,
+                    ),
+                  ),
+                  TextButton.icon(
+                    onPressed: () => _setCategoryBudgetDialog(context, ref),
+                    icon: const Icon(Icons.add, size: 18),
+                    label: const Text('Set Budget'),
+                  ),
+                ],
               ),
               const SizedBox(height: 8),
-              if (snapshot.categoryBreakdown.isEmpty)
+              if (categories.isEmpty)
                 const Card(
                   child: Padding(
                     padding: EdgeInsets.all(16),
-                    child: Text('No Category Spending Recorded This Month.'),
+                    child: Text('No Category Spending Or Budgets Recorded This Month.'),
                   ),
                 )
               else
-                ...snapshot.categoryBreakdown.entries.map(
-                  (e) => Card(
+                ...categories.map((cat) {
+                  final spent = snapshot.categoryBreakdown[cat] ?? 0;
+                  final limit = budgets[cat];
+                  final ratio = (limit != null && limit > 0)
+                      ? (spent / limit).clamp(0.0, 1.0)
+                      : null;
+                  return Card(
                     margin: const EdgeInsets.only(bottom: 8),
-                    child: ListTile(
-                      title: Text(e.key),
-                      trailing: AmountText(
-                        e.value,
-                        useTrueMinusForPositive: true,
+                    child: Padding(
+                      padding: const EdgeInsets.all(14),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Row(
+                            children: [
+                              Expanded(
+                                child: Text(
+                                  cat,
+                                  style: Theme.of(context).textTheme.titleSmall,
+                                ),
+                              ),
+                              AmountText(
+                                spent,
+                                useTrueMinusForPositive: true,
+                              ),
+                              if (limit != null) ...[
+                                const Text(' / '),
+                                AmountText(limit),
+                              ],
+                            ],
+                          ),
+                          if (ratio != null) ...[
+                            const SizedBox(height: 8),
+                            LinearProgressIndicator(
+                              value: prefs?.amountsHidden == true ? 0 : ratio,
+                            ),
+                          ],
+                        ],
                       ),
                     ),
+                  );
+                }),
+              const SizedBox(height: 16),
+              Row(
+                children: [
+                  Expanded(
+                    child: Text(
+                      'Bills & Reminders',
+                      style: Theme.of(context).textTheme.titleMedium,
+                    ),
                   ),
+                  TextButton(
+                    onPressed: () => _addReminderDialog(context, ref),
+                    child: const Text('Add Reminder'),
+                  ),
+                ],
+              ),
+              Card(
+                child: ListTile(
+                  leading: const Icon(Icons.notifications_active_outlined),
+                  title: Text(
+                    '${comm.unmatchedCommitments.length} Active Bills · ${comm.overdueCommitments.length} Overdue',
+                  ),
+                  subtitle: const Text(
+                    'Reminders Never Mark A Payment As Posted Without Matching Evidence.',
+                  ),
+                  trailing: const Icon(Icons.chevron_right),
+                  onTap: () => context.push('/deductions'),
                 ),
+              ),
             ],
           );
         },
@@ -174,6 +293,169 @@ class PlanScreen extends ConsumerWidget {
         ),
       ),
     );
+  }
+
+  Future<void> _pickPayday(
+    BuildContext context,
+    WidgetRef ref,
+    DateTime initial,
+  ) async {
+    final picked = await showDatePicker(
+      context: context,
+      initialDate: initial,
+      firstDate: DateTime(initial.year - 1),
+      lastDate: DateTime(initial.year + 2),
+      helpText: 'Select Next Payday',
+    );
+    if (picked == null || !context.mounted) return;
+    await ref.read(preferencesProvider.notifier).setPaydayDate(picked);
+    if (context.mounted) {
+      WorkbenchFeedback.show(context, 'Next Payday Updated');
+    }
+  }
+
+  Future<void> _setCategoryBudgetDialog(
+    BuildContext context,
+    WidgetRef ref,
+  ) async {
+    var category = 'Food & Dining';
+    final amountCtrl = TextEditingController();
+    const categories = [
+      'Food & Dining',
+      'Groceries',
+      'Transport',
+      'Bills & Utilities',
+      'Shopping',
+      'Health',
+      'Entertainment',
+      'General Spend',
+    ];
+
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setState) => AlertDialog(
+          title: const Text('Set Category Budget'),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              DropdownButtonFormField<String>(
+                initialValue: category,
+                decoration: const InputDecoration(
+                  labelText: 'Category',
+                  border: OutlineInputBorder(),
+                ),
+                items: categories
+                    .map((c) => DropdownMenuItem(value: c, child: Text(c)))
+                    .toList(),
+                onChanged: (v) => setState(() => category = v ?? category),
+              ),
+              const SizedBox(height: 12),
+              TextField(
+                controller: amountCtrl,
+                keyboardType:
+                    const TextInputType.numberWithOptions(decimal: true),
+                decoration: const InputDecoration(
+                  labelText: 'Monthly Target (₹, 0 Removes)',
+                  border: OutlineInputBorder(),
+                ),
+              ),
+            ],
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx, false),
+              child: const Text('Cancel'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.pop(ctx, true),
+              child: const Text('Save Budget'),
+            ),
+          ],
+        ),
+      ),
+    );
+    if (ok != true || !context.mounted) return;
+    final paise = MoneyFormat.parseRupeesToPaise(amountCtrl.text) ?? 0;
+    await ref
+        .read(preferencesProvider.notifier)
+        .setCategoryBudget(category, paise);
+    if (context.mounted) {
+      WorkbenchFeedback.show(context, 'Category Budget Updated');
+    }
+  }
+
+  Future<void> _addReminderDialog(BuildContext context, WidgetRef ref) async {
+    final titleCtrl = TextEditingController();
+    final amountCtrl = TextEditingController();
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Add Payment Reminder'),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            TextField(
+              controller: titleCtrl,
+              decoration: const InputDecoration(
+                labelText: 'Reminder Title',
+                border: OutlineInputBorder(),
+              ),
+            ),
+            const SizedBox(height: 12),
+            TextField(
+              controller: amountCtrl,
+              keyboardType:
+                  const TextInputType.numberWithOptions(decimal: true),
+              decoration: const InputDecoration(
+                labelText: 'Expected Amount (₹)',
+                border: OutlineInputBorder(),
+              ),
+            ),
+          ],
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text('Save Reminder'),
+          ),
+        ],
+      ),
+    );
+    if (ok != true || !context.mounted) return;
+    final paise = MoneyFormat.parseRupeesToPaise(amountCtrl.text);
+    final title = titleCtrl.text.trim();
+    if (paise == null || paise <= 0 || title.isEmpty) {
+      WorkbenchFeedback.show(
+        context,
+        'Enter Valid Reminder Title And Amount',
+        isError: true,
+      );
+      return;
+    }
+    final now = ref.read(clockProvider).now().toUtc();
+    await ref.read(workbenchStoreProvider).saveCommitment(
+          CommitmentItem(
+            id: 'rem_${now.microsecondsSinceEpoch}',
+            title: title,
+            amountPaise: paise,
+            dueAt: now.add(const Duration(days: 5)),
+            category: 'Bills & Utilities',
+            isIncluded: false,
+            isReminderOnly: true,
+          ),
+        );
+    await ref.read(ledgerSnapshotProvider.notifier).refresh();
+    if (context.mounted) {
+      WorkbenchFeedback.show(
+        context,
+        'Reminder Added (Does Not Mark Payment Posted)',
+      );
+    }
   }
 
   Future<void> _editLimitDialog(
