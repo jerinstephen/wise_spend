@@ -1,0 +1,71 @@
+{
+  "shared": {
+    "allowBackup": false,
+    "fullBackupContent": false,
+    "requiredActivities": [
+      {
+        "name": "com.example.wise_spend.MainActivity",
+        "exported": true
+      },
+      {
+        "name": "com.example.wise_spend.widget.MoneyWidgetConfigActivity",
+        "exported": true
+      }
+    ],
+    "requiredReceivers": [
+      {
+        "name": "com.example.wise_spend.widget.MoneyWidgetProvider",
+        "exported": true
+      }
+    ],
+    "deepLinkScheme": "smsworkbench"
+  },
+  "flavors": {
+    "sideload": {
+      "applicationId": "com.wisespend.app.sideload",
+      "targetSdk": 35,
+      "minSdk": 26,
+      "requiredPermissions": [
+        "android.permission.READ_SMS",
+        "android.permission.RECEIVE_SMS"
+      ],
+      "allowedOptionalPermissions": [
+        "android.permission.READ_CONTACTS",
+        "android.permission.ACCESS_COARSE_LOCATION",
+        "android.permission.USE_BIOMETRIC",
+        "android.permission.POST_NOTIFICATIONS"
+      ],
+      "forbiddenPermissions": [],
+      "smsReceiverProtectedBy": "android.permission.BROADCAST_SMS"
+    },
+    "playBankSms": {
+      "applicationId": "com.wisespend.app",
+      "targetSdk": 36,
+      "minSdk": 26,
+      "requiredPermissions": [
+        "android.permission.READ_SMS",
+        "android.permission.RECEIVE_SMS"
+      ],
+      "forbiddenPermissions": [
+        "android.permission.READ_CONTACTS",
+        "android.permission.ACCESS_COARSE_LOCATION",
+        "android.permission.ACCESS_FINE_LOCATION"
+      ],
+      "smsReceiverProtectedBy": "android.permission.BROADCAST_SMS"
+    },
+    "manual": {
+      "applicationId": "com.wisespend.app",
+      "targetSdk": 36,
+      "minSdk": 26,
+      "requiredPermissions": [],
+      "forbiddenPermissions": [
+        "android.permission.READ_SMS",
+        "android.permission.RECEIVE_SMS",
+        "android.permission.READ_CONTACTS",
+        "android.permission.ACCESS_COARSE_LOCATION",
+        "android.permission.ACCESS_FINE_LOCATION"
+      ],
+      "smsReceiverProtectedBy": null
+    }
+  }
+}

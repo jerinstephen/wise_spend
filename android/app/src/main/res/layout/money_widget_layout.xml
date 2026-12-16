@@ -1,0 +1,198 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/widget_root"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:orientation="vertical"
+    android:padding="14dp"
+    android:background="#FFFFFF">
+
+    <!-- Header -->
+    <LinearLayout
+        android:id="@+id/widget_header"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:minHeight="24dp"
+        android:orientation="horizontal"
+        android:gravity="center_vertical">
+
+        <TextView
+            android:id="@+id/widget_header_date"
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:text="Today"
+            android:textSize="13sp"
+            android:textStyle="bold"
+            android:textColor="#1C1B1F" />
+
+        <TextView
+            android:id="@+id/widget_limit_status"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:text="On Track"
+            android:textSize="12sp"
+            android:textStyle="bold"
+            android:textColor="#0F6B5B" />
+    </LinearLayout>
+
+    <!-- Spending Section -->
+    <LinearLayout
+        android:id="@+id/widget_spending_section"
+        android:layout_width="match_parent"
+        android:layout_height="0dp"
+        android:layout_weight="1.2"
+        android:minHeight="48dp"
+        android:gravity="center_vertical"
+        android:orientation="vertical"
+        android:paddingTop="6dp"
+        android:paddingBottom="6dp">
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="horizontal"
+            android:gravity="center_vertical">
+
+            <TextView
+                android:id="@+id/widget_today_label"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:text="Today Spend"
+                android:textSize="12sp"
+                android:textColor="#49454F" />
+
+            <TextView
+                android:id="@+id/widget_today_amount"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="₹0"
+                android:textSize="20sp"
+                android:textStyle="bold"
+                android:textColor="#1C1B1F" />
+        </LinearLayout>
+
+        <TextView
+            android:id="@+id/widget_today_split"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="Card ₹0 · UPI ₹0"
+            android:textSize="12sp"
+            android:textColor="#49454F" />
+
+        <TextView
+            android:id="@+id/widget_unbilled"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="Unbilled Card: ₹0"
+            android:textSize="12sp"
+            android:textColor="#49454F" />
+    </LinearLayout>
+
+    <!-- Budget Progress Section -->
+    <LinearLayout
+        android:id="@+id/widget_progress_section"
+        android:layout_width="match_parent"
+        android:layout_height="0dp"
+        android:layout_weight="1"
+        android:minHeight="48dp"
+        android:gravity="center_vertical"
+        android:orientation="vertical"
+        android:paddingTop="4dp"
+        android:paddingBottom="4dp">
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="horizontal">
+
+            <TextView
+                android:id="@+id/widget_period_spend"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:text="₹0 / ₹0"
+                android:textSize="12sp"
+                android:textColor="#1C1B1F" />
+
+            <TextView
+                android:id="@+id/widget_remaining"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="Set Monthly Limit"
+                android:textSize="12sp"
+                android:textStyle="bold"
+                android:textColor="#1C1B1F" />
+        </LinearLayout>
+
+        <ProgressBar
+            android:id="@+id/widget_progress_bar"
+            style="?android:attr/progressBarStyleHorizontal"
+            android:layout_width="match_parent"
+            android:layout_height="8dp"
+            android:layout_marginTop="4dp"
+            android:max="100"
+            android:progress="0" />
+    </LinearLayout>
+
+    <!-- Footer: Bill In + Bank Balance -->
+    <LinearLayout
+        android:id="@+id/widget_footer_section"
+        android:layout_width="match_parent"
+        android:layout_height="0dp"
+        android:layout_weight="0.9"
+        android:minHeight="48dp"
+        android:gravity="center_vertical"
+        android:orientation="horizontal"
+        android:paddingTop="4dp">
+
+        <LinearLayout
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:orientation="vertical">
+
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="Bill In"
+                android:textSize="12sp"
+                android:textColor="#49454F" />
+
+            <TextView
+                android:id="@+id/widget_bill_in"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="19 Days"
+                android:textSize="13sp"
+                android:textStyle="bold"
+                android:textColor="#1C1B1F" />
+        </LinearLayout>
+
+        <LinearLayout
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1.3"
+            android:gravity="end"
+            android:orientation="vertical">
+
+            <TextView
+                android:id="@+id/widget_balance_label"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="Bank Balance"
+                android:textSize="12sp"
+                android:textColor="#49454F" />
+
+            <TextView
+                android:id="@+id/widget_bank_balance"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="Unavailable"
+                android:textSize="14sp"
+                android:textStyle="bold"
+                android:textColor="#1C1B1F" />
+        </LinearLayout>
+    </LinearLayout>
+</LinearLayout>

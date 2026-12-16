@@ -1,0 +1,323 @@
+import 'package:flutter/foundation.dart';
+
+enum FlowType {
+  spend('SPEND', 'Spend'),
+  income('INCOME', 'Income'),
+  transfer('TRANSFER', 'Transfer'),
+  repayment('REPAYMENT', 'Repayment'),
+  excluded('EXCLUDED', 'Excluded'),
+  notMe('NOT_ME', 'Not Me');
+
+  const FlowType(this.storageKey, this.label);
+
+  final String storageKey;
+  final String label;
+
+  static FlowType fromStorage(String value) {
+    return FlowType.values.firstWhere(
+      (e) => e.storageKey == value,
+      orElse: () => FlowType.spend,
+    );
+  }
+}
+
+enum PaymentMethod {
+  upi('UPI', 'UPI'),
+  creditCard('CREDIT_CARD', 'Credit Card'),
+  debitCard('DEBIT_CARD', 'Debit Card'),
+  netBanking('NET_BANKING', 'Net Banking'),
+  cash('CASH', 'Cash'),
+  other('OTHER', 'Other');
+
+  const PaymentMethod(this.storageKey, this.label);
+
+  final String storageKey;
+  final String label;
+
+  static PaymentMethod fromStorage(String value) {
+    return PaymentMethod.values.firstWhere(
+      (e) => e.storageKey == value,
+      orElse: () => PaymentMethod.other,
+    );
+  }
+}
+
+enum AccountKind {
+  bank('BANK', 'Bank Account'),
+  creditCard('CREDIT_CARD', 'Credit Card'),
+  wallet('WALLET', 'Wallet');
+
+  const AccountKind(this.storageKey, this.label);
+
+  final String storageKey;
+  final String label;
+
+  static AccountKind fromStorage(String value) {
+    return AccountKind.values.firstWhere(
+      (e) => e.storageKey == value,
+      orElse: () => AccountKind.bank,
+    );
+  }
+}
+
+@immutable
+class AccountRecord {
+  const AccountRecord({
+    required this.id,
+    required this.name,
+    required this.institution,
+    required this.last4,
+    required this.kind,
+    this.manualBalancePaise,
+    this.creditLimitPaise,
+    this.statementCloseDay = 19,
+    this.dueDay,
+    this.aprBps,
+    this.isIncluded = true,
+  });
+
+  final String id;
+  final String name;
+  final String institution;
+  final String last4;
+  final AccountKind kind;
+  final int? manualBalancePaise;
+  final int? creditLimitPaise;
+  final int statementCloseDay;
+  final int? dueDay;
+  final int? aprBps;
+  final bool isIncluded;
+}
+
+@immutable
+class BalanceObservation {
+  const BalanceObservation({
+    required this.id,
+    required this.accountId,
+    required this.observedAt,
+    required this.balancePaise,
+    this.availableCreditPaise,
+    this.sourceId,
+    this.isValid = true,
+  });
+
+  final String id;
+  final String accountId;
+  final DateTime observedAt;
+  final int balancePaise;
+  final int? availableCreditPaise;
+  final String? sourceId;
+  final bool isValid;
+}
+
+@immutable
+class FinancialTransaction {
+  const FinancialTransaction({
+    required this.id,
+    required this.fingerprint,
+    required this.accountId,
+    required this.flow,
+    required this.amountPaise,
+    required this.isDebit,
+    required this.paymentMethod,
+    required this.category,
+    required this.payee,
+    required this.effectiveAt,
+    this.linkedAccountId,
+    this.personalSharePaise,
+    this.refundAdjustmentPaise = 0,
+    this.transferHoldActive = false,
+    this.isDuplicate = false,
+    this.duplicateOfId,
+    this.isCardFundedUpi = false,
+    this.note = '',
+    this.tags = const [],
+    this.sourceRecordId,
+    this.hasExplicitUserChoice = false,
+    this.locationLabel,
+  });
+
+  final String id;
+  final String fingerprint;
+  final String accountId;
+  final String? linkedAccountId;
+  final FlowType flow;
+  final int amountPaise;
+  final bool isDebit;
+  final int? personalSharePaise;
+  final int refundAdjustmentPaise;
+  final bool transferHoldActive;
+  final bool isDuplicate;
+  final String? duplicateOfId;
+  final bool isCardFundedUpi;
+  final PaymentMethod paymentMethod;
+  final String category;
+  final String payee;
+  final String note;
+  final List<String> tags;
+  final DateTime effectiveAt;
+  final String? sourceRecordId;
+  final bool hasExplicitUserChoice;
+  final String? locationLabel;
+
+  /// Effective personal spending amount in paise after splits and refund adjustments.
+  int get effectivePersonalAmountPaise {
+    final base = personalSharePaise ?? amountPaise;
+    final adjusted = base - refundAdjustmentPaise;
+    return adjusted > 0 ? adjusted : 0;
+  }
+
+  /// Signed bank/card cash movement in paise (negative for debit, positive for credit).
+  int get signedMovementPaise => isDebit ? -amountPaise : amountPaise;
+
+  bool get isEligiblePersonalSpend {
+    if (isDuplicate || transferHoldActive) return false;
+    if (flow != FlowType.spend) return false;
+    return effectivePersonalAmountPaise > 0;
+  }
+
+  FinancialTransaction copyWith({
+    String? accountId,
+    String? linkedAccountId,
+    FlowType? flow,
+    int? amountPaise,
+    bool? isDebit,
+    int? personalSharePaise,
+    bool clearPersonalShare = false,
+    int? refundAdjustmentPaise,
+    bool? transferHoldActive,
+    bool? isDuplicate,
+    String? duplicateOfId,
+    bool? isCardFundedUpi,
+    PaymentMethod? paymentMethod,
+    String? category,
+    String? payee,
+    String? note,
+    List<String>? tags,
+    DateTime? effectiveAt,
+    String? sourceRecordId,
+    bool? hasExplicitUserChoice,
+    String? locationLabel,
+  }) {
+    return FinancialTransaction(
+      id: id,
+      fingerprint: fingerprint,
+      accountId: accountId ?? this.accountId,
+      linkedAccountId: linkedAccountId ?? this.linkedAccountId,
+      flow: flow ?? this.flow,
+      amountPaise: amountPaise ?? this.amountPaise,
+      isDebit: isDebit ?? this.isDebit,
+      personalSharePaise: clearPersonalShare
+          ? null
+          : (personalSharePaise ?? this.personalSharePaise),
+      refundAdjustmentPaise:
+          refundAdjustmentPaise ?? this.refundAdjustmentPaise,
+      transferHoldActive: transferHoldActive ?? this.transferHoldActive,
+      isDuplicate: isDuplicate ?? this.isDuplicate,
+      duplicateOfId: duplicateOfId ?? this.duplicateOfId,
+      isCardFundedUpi: isCardFundedUpi ?? this.isCardFundedUpi,
+      paymentMethod: paymentMethod ?? this.paymentMethod,
+      category: category ?? this.category,
+      payee: payee ?? this.payee,
+      note: note ?? this.note,
+      tags: tags ?? this.tags,
+      effectiveAt: effectiveAt ?? this.effectiveAt,
+      sourceRecordId: sourceRecordId ?? this.sourceRecordId,
+      hasExplicitUserChoice:
+          hasExplicitUserChoice ?? this.hasExplicitUserChoice,
+      locationLabel: locationLabel ?? this.locationLabel,
+    );
+  }
+}
+
+@immutable
+class CardStatement {
+  const CardStatement({
+    required this.id,
+    required this.cardAccountId,
+    required this.cycleStart,
+    required this.cycleClose,
+    required this.dueDate,
+    required this.statementBalancePaise,
+    required this.minimumDuePaise,
+    this.aprBps,
+  });
+
+  final String id;
+  final String cardAccountId;
+  final DateTime cycleStart;
+  final DateTime cycleClose;
+  final DateTime dueDate;
+  final int statementBalancePaise;
+  final int minimumDuePaise;
+  final int? aprBps;
+}
+
+@immutable
+class CommitmentItem {
+  const CommitmentItem({
+    required this.id,
+    required this.title,
+    required this.amountPaise,
+    required this.dueAt,
+    required this.category,
+    this.accountId,
+    this.cardAccountId,
+    this.isIncluded = true,
+    this.matchedTransactionId,
+    this.isReminderOnly = false,
+    this.isEstimate = false,
+    this.isUncertainMatch = false,
+  });
+
+  final String id;
+  final String title;
+  final int amountPaise;
+  final DateTime dueAt;
+  final String category;
+  final String? accountId;
+  final String? cardAccountId;
+  final bool isIncluded;
+  final String? matchedTransactionId;
+  final bool isReminderOnly;
+  final bool isEstimate;
+  final bool isUncertainMatch;
+}
+
+@immutable
+class SourceArchiveRecord {
+  const SourceArchiveRecord({
+    required this.id,
+    required this.sourceType,
+    required this.sender,
+    required this.body,
+    required this.receivedAt,
+    required this.fingerprint,
+    this.isDeleted = false,
+  });
+
+  final String id;
+  final String sourceType; // sms, csv, xml, manual
+  final String sender;
+  final String body;
+  final DateTime receivedAt;
+  final String fingerprint;
+  final bool isDeleted;
+}
+
+@immutable
+class PayeeRule {
+  const PayeeRule({
+    required this.id,
+    required this.payeePattern,
+    required this.category,
+    required this.flow,
+    required this.updatedAt,
+  });
+
+  final String id;
+  final String payeePattern;
+  final String category;
+  final FlowType flow;
+  final DateTime updatedAt;
+}

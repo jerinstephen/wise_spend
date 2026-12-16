@@ -1,0 +1,3 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <!-- Manual edition: no SMS, contacts, or location permissions -->
+</manifest>

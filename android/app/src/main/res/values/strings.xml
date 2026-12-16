@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="money_widget_name">Money Widget</string>
+    <string name="money_widget_description">Track today\'s card and UPI spend, budget pace, bill countdown, and bank balance.</string>
+</resources>

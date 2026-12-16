@@ -1,0 +1,154 @@
+import 'package:flutter/material.dart';
+import 'package:go_router/go_router.dart';
+
+import '../features/accounts/accounts_screen.dart';
+import '../features/accounts/credit_card_detail_screen.dart';
+import '../features/activity/activity_screen.dart';
+import '../features/insights/insights_screen.dart';
+import '../features/mindful/mindful_screen.dart';
+import '../features/plan/deductions_screen.dart';
+import '../features/plan/plan_screen.dart';
+import '../features/settings/settings_screen.dart';
+import '../features/today/today_screen.dart';
+import '../features/trips/trips_screen.dart';
+
+final GlobalKey<NavigatorState> _rootNavigatorKey =
+    GlobalKey<NavigatorState>(debugLabel: 'root');
+
+final GoRouter appRouter = GoRouter(
+  navigatorKey: _rootNavigatorKey,
+  initialLocation: '/today',
+  redirect: (context, state) {
+    final uri = state.uri;
+    if (uri.scheme == 'smsworkbench') {
+      return switch (uri.host) {
+        'plan' => '/plan',
+        'activity' => '/activity',
+        'insights' => '/insights',
+        'accounts' => '/accounts',
+        'settings' => '/settings',
+        _ => '/today',
+      };
+    }
+    return null;
+  },
+  routes: [
+    StatefulShellRoute.indexedStack(
+      builder: (context, state, navigationShell) {
+        return _WorkbenchShell(navigationShell: navigationShell);
+      },
+      branches: [
+        StatefulShellBranch(
+          routes: [
+            GoRoute(
+              path: '/today',
+              builder: (context, state) => const TodayScreen(),
+            ),
+          ],
+        ),
+        StatefulShellBranch(
+          routes: [
+            GoRoute(
+              path: '/activity',
+              builder: (context, state) => const ActivityScreen(),
+            ),
+          ],
+        ),
+        StatefulShellBranch(
+          routes: [
+            GoRoute(
+              path: '/plan',
+              builder: (context, state) => const PlanScreen(),
+            ),
+          ],
+        ),
+        StatefulShellBranch(
+          routes: [
+            GoRoute(
+              path: '/insights',
+              builder: (context, state) => const InsightsScreen(),
+            ),
+          ],
+        ),
+      ],
+    ),
+    GoRoute(
+      path: '/accounts',
+      parentNavigatorKey: _rootNavigatorKey,
+      builder: (context, state) => const AccountsScreen(),
+      routes: [
+        GoRoute(
+          path: 'card/:cardId',
+          parentNavigatorKey: _rootNavigatorKey,
+          builder: (context, state) => CreditCardDetailScreen(
+            cardId: state.pathParameters['cardId']!,
+          ),
+        ),
+      ],
+    ),
+    GoRoute(
+      path: '/deductions',
+      parentNavigatorKey: _rootNavigatorKey,
+      builder: (context, state) => const DeductionsScreen(),
+    ),
+    GoRoute(
+      path: '/trips',
+      parentNavigatorKey: _rootNavigatorKey,
+      builder: (context, state) => const TripsScreen(),
+    ),
+    GoRoute(
+      path: '/mindful',
+      parentNavigatorKey: _rootNavigatorKey,
+      builder: (context, state) => const MindfulScreen(),
+    ),
+    GoRoute(
+      path: '/settings',
+      parentNavigatorKey: _rootNavigatorKey,
+      builder: (context, state) => const SettingsScreen(),
+    ),
+  ],
+);
+
+class _WorkbenchShell extends StatelessWidget {
+  const _WorkbenchShell({required this.navigationShell});
+
+  final StatefulNavigationShell navigationShell;
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      body: navigationShell,
+      bottomNavigationBar: NavigationBar(
+        selectedIndex: navigationShell.currentIndex,
+        onDestinationSelected: (index) {
+          navigationShell.goBranch(
+            index,
+            initialLocation: index == navigationShell.currentIndex,
+          );
+        },
+        destinations: const [
+          NavigationDestination(
+            icon: Icon(Icons.today_outlined),
+            selectedIcon: Icon(Icons.today),
+            label: 'Today',
+          ),
+          NavigationDestination(
+            icon: Icon(Icons.receipt_long_outlined),
+            selectedIcon: Icon(Icons.receipt_long),
+            label: 'Activity',
+          ),
+          NavigationDestination(
+            icon: Icon(Icons.savings_outlined),
+            selectedIcon: Icon(Icons.savings),
+            label: 'Plan',
+          ),
+          NavigationDestination(
+            icon: Icon(Icons.insights_outlined),
+            selectedIcon: Icon(Icons.insights),
+            label: 'Insights',
+          ),
+        ],
+      ),
+    );
+  }
+}
