@@ -12,102 +12,102 @@ import '../features/settings/settings_screen.dart';
 import '../features/today/today_screen.dart';
 import '../features/trips/trips_screen.dart';
 
-final GlobalKey<NavigatorState> _rootNavigatorKey =
-    GlobalKey<NavigatorState>(debugLabel: 'root');
-
-final GoRouter appRouter = GoRouter(
-  navigatorKey: _rootNavigatorKey,
-  initialLocation: '/today',
-  redirect: (context, state) {
-    final uri = state.uri;
-    if (uri.scheme == 'smsworkbench') {
-      return switch (uri.host) {
-        'plan' => '/plan',
-        'activity' => '/activity',
-        'insights' => '/insights',
-        'accounts' => '/accounts',
-        'settings' => '/settings',
-        _ => '/today',
-      };
-    }
-    return null;
-  },
-  routes: [
-    StatefulShellRoute.indexedStack(
-      builder: (context, state, navigationShell) {
-        return _WorkbenchShell(navigationShell: navigationShell);
-      },
-      branches: [
-        StatefulShellBranch(
-          routes: [
-            GoRoute(
-              path: '/today',
-              builder: (context, state) => const TodayScreen(),
-            ),
-          ],
-        ),
-        StatefulShellBranch(
-          routes: [
-            GoRoute(
-              path: '/activity',
-              builder: (context, state) => const ActivityScreen(),
-            ),
-          ],
-        ),
-        StatefulShellBranch(
-          routes: [
-            GoRoute(
-              path: '/plan',
-              builder: (context, state) => const PlanScreen(),
-            ),
-          ],
-        ),
-        StatefulShellBranch(
-          routes: [
-            GoRoute(
-              path: '/insights',
-              builder: (context, state) => const InsightsScreen(),
-            ),
-          ],
-        ),
-      ],
-    ),
-    GoRoute(
-      path: '/accounts',
-      parentNavigatorKey: _rootNavigatorKey,
-      builder: (context, state) => const AccountsScreen(),
-      routes: [
-        GoRoute(
-          path: 'card/:cardId',
-          parentNavigatorKey: _rootNavigatorKey,
-          builder: (context, state) => CreditCardDetailScreen(
-            cardId: state.pathParameters['cardId']!,
+GoRouter createAppRouter() {
+  final rootNavigatorKey = GlobalKey<NavigatorState>(debugLabel: 'root');
+  return GoRouter(
+    navigatorKey: rootNavigatorKey,
+    initialLocation: '/today',
+    redirect: (context, state) {
+      final uri = state.uri;
+      if (uri.scheme == 'smsworkbench') {
+        return switch (uri.host) {
+          'plan' => '/plan',
+          'activity' => '/activity',
+          'insights' => '/insights',
+          'accounts' => '/accounts',
+          'settings' => '/settings',
+          _ => '/today',
+        };
+      }
+      return null;
+    },
+    routes: [
+      StatefulShellRoute.indexedStack(
+        builder: (context, state, navigationShell) {
+          return _WorkbenchShell(navigationShell: navigationShell);
+        },
+        branches: [
+          StatefulShellBranch(
+            routes: [
+              GoRoute(
+                path: '/today',
+                builder: (context, state) => const TodayScreen(),
+              ),
+            ],
           ),
-        ),
-      ],
-    ),
-    GoRoute(
-      path: '/deductions',
-      parentNavigatorKey: _rootNavigatorKey,
-      builder: (context, state) => const DeductionsScreen(),
-    ),
-    GoRoute(
-      path: '/trips',
-      parentNavigatorKey: _rootNavigatorKey,
-      builder: (context, state) => const TripsScreen(),
-    ),
-    GoRoute(
-      path: '/mindful',
-      parentNavigatorKey: _rootNavigatorKey,
-      builder: (context, state) => const MindfulScreen(),
-    ),
-    GoRoute(
-      path: '/settings',
-      parentNavigatorKey: _rootNavigatorKey,
-      builder: (context, state) => const SettingsScreen(),
-    ),
-  ],
-);
+          StatefulShellBranch(
+            routes: [
+              GoRoute(
+                path: '/activity',
+                builder: (context, state) => const ActivityScreen(),
+              ),
+            ],
+          ),
+          StatefulShellBranch(
+            routes: [
+              GoRoute(
+                path: '/plan',
+                builder: (context, state) => const PlanScreen(),
+              ),
+            ],
+          ),
+          StatefulShellBranch(
+            routes: [
+              GoRoute(
+                path: '/insights',
+                builder: (context, state) => const InsightsScreen(),
+              ),
+            ],
+          ),
+        ],
+      ),
+      GoRoute(
+        path: '/accounts',
+        parentNavigatorKey: rootNavigatorKey,
+        builder: (context, state) => const AccountsScreen(),
+        routes: [
+          GoRoute(
+            path: 'card/:cardId',
+            parentNavigatorKey: rootNavigatorKey,
+            builder: (context, state) => CreditCardDetailScreen(
+              cardId: state.pathParameters['cardId']!,
+            ),
+          ),
+        ],
+      ),
+      GoRoute(
+        path: '/deductions',
+        parentNavigatorKey: rootNavigatorKey,
+        builder: (context, state) => const DeductionsScreen(),
+      ),
+      GoRoute(
+        path: '/trips',
+        parentNavigatorKey: rootNavigatorKey,
+        builder: (context, state) => const TripsScreen(),
+      ),
+      GoRoute(
+        path: '/mindful',
+        parentNavigatorKey: rootNavigatorKey,
+        builder: (context, state) => const MindfulScreen(),
+      ),
+      GoRoute(
+        path: '/settings',
+        parentNavigatorKey: rootNavigatorKey,
+        builder: (context, state) => const SettingsScreen(),
+      ),
+    ],
+  );
+}
 
 class _WorkbenchShell extends StatelessWidget {
   const _WorkbenchShell({required this.navigationShell});

@@ -20,14 +20,10 @@ class WorkbenchFeedback {
     messenger.showSnackBar(
       SnackBar(
         content: Text(message),
-        backgroundColor:
-            isError ? Theme.of(context).colorScheme.error : null,
+        backgroundColor: isError ? Theme.of(context).colorScheme.error : null,
         behavior: SnackBarBehavior.floating,
         action: (actionLabel != null && onAction != null)
-            ? SnackBarAction(
-                label: actionLabel,
-                onPressed: onAction,
-              )
+            ? SnackBarAction(label: actionLabel, onPressed: onAction)
             : null,
       ),
     );
@@ -109,7 +105,7 @@ class SummaryMetricCard extends StatelessWidget {
       margin: EdgeInsets.zero,
       child: InkWell(
         onTap: onTap,
-        borderRadius: BorderRadius.circular(12),
+
         child: Padding(
           padding: const EdgeInsets.all(16),
           child: Column(
@@ -121,8 +117,8 @@ class SummaryMetricCard extends StatelessWidget {
                     child: Text(
                       title,
                       style: Theme.of(context).textTheme.labelLarge?.copyWith(
-                            color: Theme.of(context).colorScheme.onSurfaceVariant,
-                          ),
+                        color: Theme.of(context).colorScheme.onSurfaceVariant,
+                      ),
                     ),
                   ),
                   ?trailing,
@@ -135,8 +131,8 @@ class SummaryMetricCard extends StatelessWidget {
                 Text(
                   subtitle!,
                   style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                        color: Theme.of(context).colorScheme.onSurfaceVariant,
-                      ),
+                    color: Theme.of(context).colorScheme.onSurfaceVariant,
+                  ),
                 ),
               ],
             ],
@@ -183,8 +179,7 @@ class _PinLockGateState extends ConsumerState<PinLockGate> {
   }
 
   Future<void> _tryBiometric() async {
-    final ok =
-        await ref.read(securityServiceProvider).authenticateBiometric();
+    final ok = await ref.read(securityServiceProvider).authenticateBiometric();
     if (!mounted) return;
     if (ok) {
       ref.read(pinUnlockedProvider.notifier).unlock();

@@ -1,5 +1,7 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:isolate';
 
 import 'package:clock/clock.dart';
 import 'package:flutter/foundation.dart';
@@ -17,9 +19,11 @@ import '../data/security/security_service.dart';
 import '../domain/engines/ledger_isolate_resolver.dart';
 import '../domain/engines/spending_ledger.dart';
 import '../domain/models/financial_models.dart';
+import '../domain/parsers/sms_transaction_parser.dart';
 import '../features/widget_bridge/money_widget_bridge.dart';
 
 const MethodChannel _platformSmsChannel = MethodChannel('com.wisespend/sms');
+const EventChannel _platformSmsEvents = EventChannel('com.wisespend/sms_events');
 const MethodChannel _platformFlavorChannel = MethodChannel('com.wisespend/flavor');
 
 final clockProvider = Provider<Clock>((ref) => clock);
@@ -441,14 +445,236 @@ final activityTransactionsProvider =
 
 /// Helper to query Android SMS inbox on authorized editions (`sideload`, `playBankSms`).
 Future<List<Map<String, dynamic>>> fetchNativeSmsInbox({
-  int limit = 200,
+  int sinceMillis = 0,
+  int limit = 5000,
 }) async {
-  if (kIsWeb || !Platform.isAndroid) return const [];
-  final raw = await _platformSmsChannel.invokeMethod<String>(
-    'queryInbox',
-    {'limit': limit},
-  );
-  if (raw == null || raw.isEmpty) return const [];
-  final decoded = jsonDecode(raw) as List<dynamic>;
-  return decoded.map((e) => Map<String, dynamic>.from(e as Map)).toList();
+  if (kIsWeb || Platform.isIOS) return const [];
+  try {
+    final raw = await _platformSmsChannel.invokeMethod<String>(
+      'queryInbox',
+      {'sinceMillis': sinceMillis, 'limit': limit},
+    );
+    if (raw == null || raw.isEmpty) return const [];
+    final decoded = jsonDecode(raw) as List<dynamic>;
+    return decoded.map((e) => Map<String, dynamic>.from(e as Map)).toList();
+  } on MissingPluginException {
+    return const [];
+  }
 }
+
+enum SmsPermissionStatus {
+  checking,
+  granted,
+  denied,
+  unsupported,
+}
+
+@immutable
+class SmsSyncState {
+  const SmsSyncState({
+    this.permissionStatus = SmsPermissionStatus.checking,
+    this.isSyncing = false,
+    this.lastImportedCount = 0,
+    this.statusMessage,
+    this.hasRequestedOnce = false,
+  });
+
+  final SmsPermissionStatus permissionStatus;
+  final bool isSyncing;
+  final int lastImportedCount;
+  final String? statusMessage;
+  final bool hasRequestedOnce;
+
+  SmsSyncState copyWith({
+    SmsPermissionStatus? permissionStatus,
+    bool? isSyncing,
+    int? lastImportedCount,
+    String? statusMessage,
+    bool? hasRequestedOnce,
+  }) {
+    return SmsSyncState(
+      permissionStatus: permissionStatus ?? this.permissionStatus,
+      isSyncing: isSyncing ?? this.isSyncing,
+      lastImportedCount: lastImportedCount ?? this.lastImportedCount,
+      statusMessage: statusMessage ?? this.statusMessage,
+      hasRequestedOnce: hasRequestedOnce ?? this.hasRequestedOnce,
+    );
+  }
+}
+
+class SmsSyncController extends Notifier<SmsSyncState> {
+  StreamSubscription<dynamic>? _liveSub;
+
+  @override
+  SmsSyncState build() {
+    ref.onDispose(() => _liveSub?.cancel());
+    return const SmsSyncState();
+  }
+
+  /// Automatically checks and requests mobile SMS permission, then syncs inbox.
+  Future<SmsSyncState> ensurePermissionAndSync({
+    bool forceRequestIfDenied = false,
+  }) async {
+    if (state.isSyncing) return state;
+    final caps = await ref.read(flavorCapabilitiesProvider.future);
+    if (!caps.supportsPhoneSms) {
+      state = state.copyWith(
+        permissionStatus: SmsPermissionStatus.unsupported,
+        isSyncing: false,
+        hasRequestedOnce: true,
+        statusMessage: 'Manual Edition — Use CSV, XML, Or Manual Entries',
+      );
+      return state;
+    }
+
+    if (state.hasRequestedOnce &&
+        state.permissionStatus == SmsPermissionStatus.denied &&
+        !forceRequestIfDenied) {
+      return state;
+    }
+
+    state = state.copyWith(
+      isSyncing: true,
+      hasRequestedOnce: true,
+    );
+
+    try {
+      var granted =
+          await _platformSmsChannel.invokeMethod<bool>('checkSmsPermission') ??
+              false;
+      if (!granted) {
+        granted = await _platformSmsChannel
+                .invokeMethod<bool>('requestSmsPermission') ??
+            false;
+      }
+
+      if (!granted) {
+        state = state.copyWith(
+          permissionStatus: SmsPermissionStatus.denied,
+          isSyncing: false,
+          statusMessage:
+              'SMS Permission Denied — Grant Access To Read Mobile Messages',
+        );
+        return state;
+      }
+
+      _attachLiveSmsStream();
+      return await _syncFromInbox();
+    } on MissingPluginException {
+      state = state.copyWith(
+        permissionStatus: SmsPermissionStatus.unsupported,
+        isSyncing: false,
+        statusMessage: 'Mobile SMS Channel Unavailable On This Host',
+      );
+      return state;
+    } catch (_) {
+      state = state.copyWith(
+        permissionStatus: SmsPermissionStatus.denied,
+        isSyncing: false,
+        statusMessage: 'Unable To Check SMS Permission',
+      );
+      return state;
+    }
+  }
+
+  Future<SmsSyncState> _syncFromInbox() async {
+    state = state.copyWith(
+      permissionStatus: SmsPermissionStatus.granted,
+      isSyncing: true,
+    );
+
+    final store = ref.read(workbenchStoreProvider);
+    final prefs = await store.loadPreferences();
+    final accounts = await store.getAccounts();
+    final useIsolate = ref.read(useBackgroundIsolateProvider);
+    final sinceMs = prefs.lastSmsSyncMs ?? 0;
+
+    final rawMessages = await fetchNativeSmsInbox(sinceMillis: sinceMs);
+    var newestMs = sinceMs;
+    for (final m in rawMessages) {
+      final ts = (m['date'] as num?)?.toInt() ?? 0;
+      if (ts > newestMs) newestMs = ts;
+    }
+
+    final parsed = useIsolate
+        ? await Isolate.run(
+            () => _parseBatch(rawMessages, accounts),
+          )
+        : _parseBatch(rawMessages, accounts);
+
+    final importedCount = await store.ingestParsedResults(parsed);
+    if (newestMs > sinceMs) {
+      await store.setPreference('lastSmsSyncMs', newestMs.toString());
+    }
+
+    await ref.read(ledgerSnapshotProvider.notifier).refresh();
+    ref.invalidate(top10SpendsProvider);
+    ref.invalidate(activityTransactionsProvider);
+    ref.invalidate(preferencesProvider);
+
+    state = state.copyWith(
+      permissionStatus: SmsPermissionStatus.granted,
+      isSyncing: false,
+      lastImportedCount: importedCount,
+      statusMessage: importedCount > 0
+          ? 'Synced $importedCount New Mobile SMS Transactions'
+          : 'Mobile SMS Inbox Up To Date',
+    );
+    return state;
+  }
+
+  void _attachLiveSmsStream() {
+    if (_liveSub != null || kIsWeb || !Platform.isAndroid) return;
+    _liveSub = _platformSmsEvents.receiveBroadcastStream().listen(
+      (event) async {
+        if (event is! String || event.isEmpty) return;
+        try {
+          final msg = jsonDecode(event) as Map<String, dynamic>;
+          final store = ref.read(workbenchStoreProvider);
+          final accounts = await store.getAccounts();
+          final millis = (msg['date'] as num?)?.toInt() ??
+              DateTime.now().millisecondsSinceEpoch;
+          final parsed = SmsTransactionParser.parseSms(
+            id: 'live_$millis',
+            sender: (msg['address'] ?? 'BANK').toString(),
+            body: (msg['body'] ?? '').toString(),
+            receivedAt: DateTime.fromMillisecondsSinceEpoch(millis, isUtc: true),
+            knownAccounts: accounts,
+          );
+          final added = await store.ingestParsedResults([parsed]);
+          await store.setPreference('lastSmsSyncMs', millis.toString());
+          if (added > 0) {
+            await ref.read(ledgerSnapshotProvider.notifier).refresh();
+            ref.invalidate(top10SpendsProvider);
+            ref.invalidate(activityTransactionsProvider);
+          }
+        } catch (_) {
+          // Ignore malformed live event payloads safely.
+        }
+      },
+      onError: (_) {},
+    );
+  }
+
+  static List<ParsedSmsResult> _parseBatch(
+    List<Map<String, dynamic>> rawMessages,
+    List<AccountRecord> accounts,
+  ) {
+    return rawMessages.asMap().entries.map((entry) {
+      final msg = entry.value;
+      final millis = (msg['date'] as num?)?.toInt() ?? 0;
+      return SmsTransactionParser.parseSms(
+        id: 'inbox_${entry.key}_$millis',
+        sender: (msg['address'] ?? 'BANK').toString(),
+        body: (msg['body'] ?? '').toString(),
+        receivedAt: DateTime.fromMillisecondsSinceEpoch(millis, isUtc: true),
+        knownAccounts: accounts,
+      );
+    }).toList(growable: false);
+  }
+}
+
+final smsSyncControllerProvider =
+    NotifierProvider<SmsSyncController, SmsSyncState>(
+  SmsSyncController.new,
+);

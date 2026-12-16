@@ -18,6 +18,8 @@ import 'package:wise_spend/domain/models/financial_models.dart';
 import 'package:wise_spend/domain/parsers/sms_transaction_parser.dart';
 import 'package:wise_spend/features/widget_bridge/money_widget_bridge.dart';
 
+import 'test_fixtures.dart';
+
 void main() {
   late tz.Location ist;
 
@@ -697,7 +699,7 @@ void main() {
         db: targetDb,
         activeClock: Clock.fixed(DateTime.utc(2026, 12, 16)),
       );
-      await store.seedSyntheticSampleData();
+      await insertTestBackupFixture(store);
       final beforeCount = (await targetDb.queryActivity()).length;
       expect(beforeCount, greaterThan(1));
 

@@ -8,21 +8,82 @@ import '../../domain/models/financial_models.dart';
 import '../../providers/workbench_providers.dart';
 import '../shared/workbench_widgets.dart';
 
-class TodayScreen extends ConsumerWidget {
+class TodayScreen extends ConsumerStatefulWidget {
   const TodayScreen({super.key});
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  ConsumerState<TodayScreen> createState() => _TodayScreenState();
+}
+
+class _TodayScreenState extends ConsumerState<TodayScreen> {
+  bool _autoTriggered = false;
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _triggerAutoSmsSync();
+    });
+  }
+
+  Future<void> _triggerAutoSmsSync() async {
+    if (_autoTriggered || !mounted) return;
+    _autoTriggered = true;
+    final state = await ref
+        .read(smsSyncControllerProvider.notifier)
+        .ensurePermissionAndSync();
+    if (!mounted) return;
+    if (state.permissionStatus == SmsPermissionStatus.denied &&
+        state.statusMessage != null) {
+      WorkbenchFeedback.show(context, state.statusMessage!, isError: true);
+    } else if (state.permissionStatus == SmsPermissionStatus.granted &&
+        state.lastImportedCount > 0 &&
+        state.statusMessage != null) {
+      WorkbenchFeedback.show(context, state.statusMessage!);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
     final snapshotAsync = ref.watch(ledgerSnapshotProvider);
     final prefsAsync = ref.watch(preferencesProvider);
+    final smsState = ref.watch(smsSyncControllerProvider);
+    final caps = ref.watch(flavorCapabilitiesProvider).asData?.value;
     final prefs = prefsAsync.asData?.value;
 
     return Scaffold(
       appBar: AppBar(
         title: const Text('Today'),
         actions: [
+          if (caps?.supportsPhoneSms ?? false)
+            IconButton(
+              tooltip: 'Sync Mobile SMS',
+              icon: smsState.isSyncing
+                  ? const SizedBox(
+                      width: 18,
+                      height: 18,
+                      child: CircularProgressIndicator(strokeWidth: 2),
+                    )
+                  : const Icon(Icons.sync),
+              onPressed: smsState.isSyncing
+                  ? null
+                  : () async {
+                      final res = await ref
+                          .read(smsSyncControllerProvider.notifier)
+                          .ensurePermissionAndSync(forceRequestIfDenied: true);
+                      if (context.mounted && res.statusMessage != null) {
+                        WorkbenchFeedback.show(
+                          context,
+                          res.statusMessage!,
+                          isError: res.permissionStatus ==
+                              SmsPermissionStatus.denied,
+                        );
+                      }
+                    },
+            ),
           IconButton(
-            tooltip: prefs?.amountsHidden == true ? 'Show Amounts' : 'Hide Amounts',
+            tooltip:
+                prefs?.amountsHidden == true ? 'Show Amounts' : 'Hide Amounts',
             icon: Icon(
               prefs?.amountsHidden == true
                   ? Icons.visibility_off_outlined
@@ -60,17 +121,33 @@ class TodayScreen extends ConsumerWidget {
               snapshot.bankBalanceResult.perAccount.isEmpty;
 
           final freshnessText = prefs?.lastSyncAt != null
-              ? 'Saved Data Updated ${_formatDateTime(prefs!.lastSyncAt!)}'
-              : 'Local Ledger Ready';
+              ? 'Mobile SMS Synced ${_formatDateTime(prefs!.lastSyncAt!)}'
+              : (smsState.isSyncing
+                  ? 'Reading Mobile SMS Messages...'
+                  : 'Local Ledger Ready');
 
           final weekly = snapshot.weeklyAllowance;
           final comm = snapshot.commitmentEvaluation;
 
           return RefreshIndicator(
             onRefresh: () async {
-              await ref.read(ledgerSnapshotProvider.notifier).refresh();
-              if (context.mounted) {
-                WorkbenchFeedback.show(context, 'Ledger Refreshed');
+              if (caps?.supportsPhoneSms ?? false) {
+                final res = await ref
+                    .read(smsSyncControllerProvider.notifier)
+                    .ensurePermissionAndSync(forceRequestIfDenied: true);
+                if (context.mounted && res.statusMessage != null) {
+                  WorkbenchFeedback.show(
+                    context,
+                    res.statusMessage!,
+                    isError:
+                        res.permissionStatus == SmsPermissionStatus.denied,
+                  );
+                }
+              } else {
+                await ref.read(ledgerSnapshotProvider.notifier).refresh();
+                if (context.mounted) {
+                  WorkbenchFeedback.show(context, 'Ledger Refreshed');
+                }
               }
             },
             child: ListView(
@@ -83,7 +160,7 @@ class TodayScreen extends ConsumerWidget {
                       ),
                 ),
                 const SizedBox(height: 12),
-                if (isEmpty)
+                if (smsState.permissionStatus == SmsPermissionStatus.denied)
                   Card(
                     child: Padding(
                       padding: const EdgeInsets.all(16),
@@ -91,12 +168,12 @@ class TodayScreen extends ConsumerWidget {
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
                           Text(
-                            'No Financial Records Yet',
+                            'SMS Permission Needed',
                             style: Theme.of(context).textTheme.titleMedium,
                           ),
                           const SizedBox(height: 6),
                           const Text(
-                            'Add A Manual Entry, Import Supported XML Or CSV Files In Settings, Or Load Synthetic Sample Data To Explore.',
+                            'Allow SMS Access To Read Bank, Card, And UPI Messages Automatically. Manual Entries And File Imports Stay Available.',
                           ),
                           const SizedBox(height: 12),
                           Wrap(
@@ -104,8 +181,23 @@ class TodayScreen extends ConsumerWidget {
                             runSpacing: 8,
                             children: [
                               FilledButton(
-                                onPressed: () => _loadSampleData(context, ref),
-                                child: const Text('Load Sample Data'),
+                                onPressed: () async {
+                                  final res = await ref
+                                      .read(smsSyncControllerProvider.notifier)
+                                      .ensurePermissionAndSync(
+                                        forceRequestIfDenied: true,
+                                      );
+                                  if (context.mounted &&
+                                      res.statusMessage != null) {
+                                    WorkbenchFeedback.show(
+                                      context,
+                                      res.statusMessage!,
+                                      isError: res.permissionStatus ==
+                                          SmsPermissionStatus.denied,
+                                    );
+                                  }
+                                },
+                                child: const Text('Grant SMS Permission'),
                               ),
                               OutlinedButton(
                                 onPressed: () =>
@@ -117,8 +209,72 @@ class TodayScreen extends ConsumerWidget {
                         ],
                       ),
                     ),
+                  )
+                else if (isEmpty)
+                  Card(
+                    child: Padding(
+                      padding: const EdgeInsets.all(16),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            smsState.isSyncing
+                                ? 'Reading Mobile SMS Messages'
+                                : 'No Financial Messages Found Yet',
+                            style: Theme.of(context).textTheme.titleMedium,
+                          ),
+                          const SizedBox(height: 6),
+                          Text(
+                            (caps?.supportsPhoneSms ?? false)
+                                ? 'SMS Workbench Reads Your Mobile SMS Automatically. You Can Also Add A Manual Entry Or Import XML/CSV In Settings.'
+                                : 'Add A Manual Entry Or Import Supported XML Or CSV Files In Settings.',
+                          ),
+                          const SizedBox(height: 12),
+                          Wrap(
+                            spacing: 8,
+                            runSpacing: 8,
+                            children: [
+                              if (caps?.supportsPhoneSms ?? false)
+                                FilledButton(
+                                  onPressed: smsState.isSyncing
+                                      ? null
+                                      : () async {
+                                          final res = await ref
+                                              .read(smsSyncControllerProvider
+                                                  .notifier)
+                                              .ensurePermissionAndSync(
+                                                forceRequestIfDenied: true,
+                                              );
+                                          if (context.mounted &&
+                                              res.statusMessage != null) {
+                                            WorkbenchFeedback.show(
+                                              context,
+                                              res.statusMessage!,
+                                              isError: res.permissionStatus ==
+                                                  SmsPermissionStatus.denied,
+                                            );
+                                          }
+                                        },
+                                  child: const Text('Sync Mobile SMS'),
+                                ),
+                              OutlinedButton(
+                                onPressed: () =>
+                                    _showAddManualDialog(context, ref),
+                                child: const Text('Add Manual Entry'),
+                              ),
+                              OutlinedButton(
+                                onPressed: () => context.push('/settings'),
+                                child: const Text('Import CSV Or XML'),
+                              ),
+                            ],
+                          ),
+                        ],
+                      ),
+                    ),
                   ),
-                if (isEmpty) const SizedBox(height: 12),
+                if (isEmpty ||
+                    smsState.permissionStatus == SmsPermissionStatus.denied)
+                  const SizedBox(height: 12),
                 SummaryMetricCard(
                   title: 'Today Card & UPI Spend',
                   subtitle:
@@ -209,7 +365,8 @@ class TodayScreen extends ConsumerWidget {
                         title: Text(
                           '${comm.overdueCommitments.length} Overdue · ${comm.uncertainCommitments.length} Uncertain Matches',
                         ),
-                        subtitle: const Text('Inspect Commitments In Deductions.'),
+                        subtitle:
+                            const Text('Inspect Commitments In Deductions.'),
                         trailing: const Icon(Icons.chevron_right),
                         onTap: () => context.push('/deductions'),
                       ),
@@ -226,7 +383,8 @@ class TodayScreen extends ConsumerWidget {
                   runSpacing: 8,
                   children: [
                     ActionChip(
-                      avatar: const Icon(Icons.account_balance_outlined, size: 18),
+                      avatar:
+                          const Icon(Icons.account_balance_outlined, size: 18),
                       label: const Text('Accounts & Cards'),
                       onPressed: () => context.push('/accounts'),
                     ),
@@ -273,31 +431,13 @@ class TodayScreen extends ConsumerWidget {
     );
   }
 
-  Future<void> _loadSampleData(BuildContext context, WidgetRef ref) async {
-    try {
-      await ref.read(workbenchStoreProvider).seedSyntheticSampleData();
-      await ref.read(ledgerSnapshotProvider.notifier).refresh();
-      if (context.mounted) {
-        WorkbenchFeedback.show(context, 'Sample Financial Data Loaded');
-      }
-    } catch (_) {
-      if (context.mounted) {
-        WorkbenchFeedback.show(
-          context,
-          'Could Not Load Sample Data',
-          isError: true,
-        );
-      }
-    }
-  }
-
   Future<void> _showAddManualDialog(BuildContext context, WidgetRef ref) async {
     final payeeCtrl = TextEditingController();
     final amountCtrl = TextEditingController();
     final noteCtrl = TextEditingController();
     var flow = FlowType.spend;
     var method = PaymentMethod.upi;
-    var category = 'General Spend';
+    const category = 'General Spend';
 
     final saved = await showDialog<bool>(
       context: context,
@@ -389,9 +529,8 @@ class TodayScreen extends ConsumerWidget {
 
     final store = ref.read(workbenchStoreProvider);
     final accounts = await store.getAccounts();
-    final targetAccount = accounts.isNotEmpty
-        ? accounts.first.id
-        : 'acct_default_bank';
+    final targetAccount =
+        accounts.isNotEmpty ? accounts.first.id : 'acct_default_bank';
     if (accounts.isEmpty) {
       await store.addOrUpdateAccount(
         const AccountRecord(

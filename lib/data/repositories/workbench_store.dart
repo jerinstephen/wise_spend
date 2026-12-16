@@ -4,7 +4,6 @@ import 'dart:convert';
 import 'package:clock/clock.dart';
 import 'package:drift/drift.dart';
 
-import '../../core/time_utils.dart';
 import '../../domain/engines/ledger_isolate_resolver.dart';
 import '../../domain/models/financial_models.dart';
 import '../../domain/parsers/sms_transaction_parser.dart';
@@ -22,6 +21,7 @@ class WorkbenchPreferences {
     this.biometricEnabled = false,
     this.proEntitlementActive = false,
     this.lastSyncAt,
+    this.lastSmsSyncMs,
     this.nextPaydayAt,
     this.categoryBudgetsPaise = const {},
     this.contactsOptIn = false,
@@ -38,6 +38,7 @@ class WorkbenchPreferences {
   final bool biometricEnabled;
   final bool proEntitlementActive;
   final DateTime? lastSyncAt;
+  final int? lastSmsSyncMs;
   final DateTime? nextPaydayAt;
   final Map<String, int> categoryBudgetsPaise;
   final bool contactsOptIn;
@@ -106,6 +107,7 @@ class WorkbenchStore {
       lastSyncAt: map['lastSyncAt'] != null
           ? DateTime.tryParse(map['lastSyncAt']!)
           : null,
+      lastSmsSyncMs: int.tryParse(map['lastSmsSyncMs'] ?? ''),
       nextPaydayAt: map['nextPaydayAt'] != null
           ? DateTime.tryParse(map['nextPaydayAt']!)
           : null,
@@ -397,6 +399,25 @@ class WorkbenchStore {
                   isDeleted: Value(item.archive.isDeleted),
                 ),
               );
+          if (item.discoveredAccount != null) {
+            final acc = item.discoveredAccount!;
+            await db.into(db.accounts).insert(
+                  AccountsCompanion(
+                    id: Value(acc.id),
+                    name: Value(acc.name),
+                    institution: Value(acc.institution),
+                    last4: Value(acc.last4),
+                    kind: Value(acc.kind.storageKey),
+                    manualBalancePaise: Value(acc.manualBalancePaise),
+                    creditLimitPaise: Value(acc.creditLimitPaise),
+                    statementCloseDay: Value(acc.statementCloseDay),
+                    dueDay: Value(acc.dueDay),
+                    aprBps: Value(acc.aprBps),
+                    isIncluded: Value(acc.isIncluded),
+                  ),
+                  mode: InsertMode.insertOrIgnore,
+                );
+          }
           if (item.balanceObservation != null) {
             final obs = item.balanceObservation!;
             await db.into(db.balanceObservations).insertOnConflictUpdate(
@@ -628,205 +649,5 @@ class WorkbenchStore {
 
   Future<List<WidgetPlacementRow>> getWidgetPlacements() {
     return db.select(db.widgetPlacements).get();
-  }
-
-  /// Seeds realistic synthetic Indian financial data when requested by the user.
-  Future<void> seedSyntheticSampleData() {
-    return _serializeWrite(() async {
-      final loc = WorkbenchTime.istLocation();
-      final now = WorkbenchTime.now(loc, _clock);
-      final today9am = DateTime(now.year, now.month, now.day, 9, 0);
-
-      await db.transaction(() async {
-        await db.into(db.accounts).insertOnConflictUpdate(
-              const AccountsCompanion(
-                id: Value('acct_hdfc_bank'),
-                name: Value('HDFC Savings'),
-                institution: Value('HDFC'),
-                last4: Value('4821'),
-                kind: Value('BANK'),
-                isIncluded: Value(true),
-              ),
-            );
-        await db.into(db.accounts).insertOnConflictUpdate(
-              const AccountsCompanion(
-                id: Value('acct_icici_card'),
-                name: Value('ICICI Coral'),
-                institution: Value('ICICI'),
-                last4: Value('9034'),
-                kind: Value('CREDIT_CARD'),
-                creditLimitPaise: Value(15000000), // ₹1,50,000
-                statementCloseDay: Value(19),
-                dueDay: Value(7),
-                aprBps: Value(4200),
-                isIncluded: Value(true),
-              ),
-            );
-
-        await db.into(db.balanceObservations).insertOnConflictUpdate(
-              BalanceObservationsCompanion(
-                id: const Value('obs_hdfc_today'),
-                accountId: const Value('acct_hdfc_bank'),
-                observedAt: Value(today9am.toUtc()),
-                balancePaise: const Value(2000000), // ₹20,000
-                sourceId: const Value('arch_sample_bal'),
-                isValid: const Value(true),
-              ),
-            );
-
-        await db.into(db.sourceArchives).insertOnConflictUpdate(
-              SourceArchivesCompanion(
-                id: const Value('arch_sample_1'),
-                sourceType: const Value('sms'),
-                sender: const Value('AD-HDFCBK'),
-                body: const Value(
-                  'Rs.1,200.00 debited from A/c XX4821 via UPI to Swiggy. Avl Bal Rs.18,800.00',
-                ),
-                receivedAt: Value(today9am.add(const Duration(hours: 1)).toUtc()),
-                fingerprint: const Value('sample_fp_swiggy_1200'),
-              ),
-            );
-
-        final sampleTxns = <FinancialTransaction>[
-          FinancialTransaction(
-            id: 'txn_sample_1',
-            fingerprint: 'sample_fp_swiggy_1200',
-            accountId: 'acct_hdfc_bank',
-            flow: FlowType.spend,
-            amountPaise: 120000,
-            isDebit: true,
-            paymentMethod: PaymentMethod.upi,
-            category: 'Food & Dining',
-            payee: 'Swiggy',
-            note: 'Lunch Order',
-            effectiveAt: today9am.add(const Duration(hours: 1)).toUtc(),
-            sourceRecordId: 'arch_sample_1',
-          ),
-          FinancialTransaction(
-            id: 'txn_sample_2',
-            fingerprint: 'sample_fp_card_800',
-            accountId: 'acct_icici_card',
-            flow: FlowType.spend,
-            amountPaise: 80000,
-            isDebit: true,
-            paymentMethod: PaymentMethod.creditCard,
-            category: 'Groceries',
-            payee: 'Blinkit',
-            note: 'Weekly Essentials',
-            effectiveAt: today9am.add(const Duration(hours: 2)).toUtc(),
-          ),
-          FinancialTransaction(
-            id: 'txn_sample_3',
-            fingerprint: 'sample_fp_dinner_1000',
-            accountId: 'acct_hdfc_bank',
-            flow: FlowType.spend,
-            amountPaise: 100000,
-            personalSharePaise: 40000,
-            isDebit: true,
-            paymentMethod: PaymentMethod.upi,
-            category: 'Food & Dining',
-            payee: 'Toit Brewpub',
-            note: 'Shared Meal (Personal Share ₹400)',
-            effectiveAt: today9am.subtract(const Duration(days: 2)).toUtc(),
-          ),
-          FinancialTransaction(
-            id: 'txn_sample_4',
-            fingerprint: 'sample_fp_fiber_1199',
-            accountId: 'acct_icici_card',
-            flow: FlowType.spend,
-            amountPaise: 119900,
-            isDebit: true,
-            isCardFundedUpi: true,
-            paymentMethod: PaymentMethod.creditCard,
-            category: 'Bills & Utilities',
-            payee: 'Airtel Fiber',
-            note: 'RuPay Card UPI',
-            effectiveAt: today9am.subtract(const Duration(days: 4)).toUtc(),
-          ),
-        ];
-
-        for (final t in sampleTxns) {
-          await db.into(db.transactions).insertOnConflictUpdate(
-                WorkbenchDatabase.transactionToCompanion(t),
-              );
-        }
-
-        await db.into(db.commitments).insertOnConflictUpdate(
-              CommitmentsCompanion(
-                id: const Value('comm_rent_3500'),
-                title: const Value('House Maintenance'),
-                amountPaise: const Value(350000),
-                dueAt: Value(today9am.add(const Duration(days: 3)).toUtc()),
-                category: const Value('Bills & Utilities'),
-                accountId: const Value('acct_hdfc_bank'),
-                isIncluded: const Value(true),
-              ),
-            );
-
-        await db.into(db.cardStatements).insertOnConflictUpdate(
-              CardStatementsCompanion(
-                id: const Value('stmt_icici_latest'),
-                cardAccountId: const Value('acct_icici_card'),
-                cycleStart: Value(
-                  DateTime(now.year, now.month - 1, 20).toUtc(),
-                ),
-                cycleClose: Value(
-                  DateTime(now.year, now.month, 19).subtract(const Duration(days: 30)).toUtc(),
-                ),
-                dueDate: Value(today9am.add(const Duration(days: 5)).toUtc()),
-                statementBalancePaise: const Value(650000),
-                minimumDuePaise: const Value(50000),
-                aprBps: const Value(4200),
-              ),
-            );
-
-        await db.into(db.trips).insertOnConflictUpdate(
-              TripsCompanion(
-                id: const Value('trip_goa_sample'),
-                name: const Value('Coorg Weekend'),
-                participantsJson: Value(jsonEncode(['You', 'Aarav', 'Meera'])),
-                createdAt: Value(today9am.subtract(const Duration(days: 5)).toUtc()),
-              ),
-            );
-
-        await db.into(db.tripExpenses).insertOnConflictUpdate(
-              TripExpensesCompanion(
-                id: const Value('texp_1'),
-                tripId: const Value('trip_goa_sample'),
-                title: const Value('Homestay Booking'),
-                totalPaise: const Value(900000),
-                personalSharePaise: const Value(300000),
-                paidBy: const Value('You'),
-                sharesJson: Value(
-                  jsonEncode({'You': 300000, 'Aarav': 300000, 'Meera': 300000}),
-                ),
-                createdAt: Value(today9am.subtract(const Duration(days: 5)).toUtc()),
-              ),
-            );
-
-        await db.into(db.waitingListItems).insertOnConflictUpdate(
-              WaitingListItemsCompanion(
-                id: const Value('wait_1'),
-                title: const Value('Noise Cancelling Headphones'),
-                pricePaise: const Value(1499900),
-                reason: const Value('Check 72-Hour Cooling Off'),
-                status: const Value('WAITING'),
-                createdAt: Value(today9am.subtract(const Duration(days: 1)).toUtc()),
-                remindAt: Value(today9am.add(const Duration(days: 2)).toUtc()),
-              ),
-            );
-
-        await db.into(db.savingsGoals).insertOnConflictUpdate(
-              SavingsGoalsCompanion(
-                id: const Value('goal_1'),
-                title: const Value('Emergency Fund'),
-                targetPaise: const Value(10000000),
-                savedPaise: const Value(4200000),
-                targetDate: Value(today9am.add(const Duration(days: 180)).toUtc()),
-              ),
-            );
-      });
-      _revision++;
-    });
   }
 }

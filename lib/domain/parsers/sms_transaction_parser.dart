@@ -9,11 +9,13 @@ class ParsedSmsResult {
     required this.archive,
     this.transaction,
     this.balanceObservation,
+    this.discoveredAccount,
   });
 
   final SourceArchiveRecord archive;
   final FinancialTransaction? transaction;
   final BalanceObservation? balanceObservation;
+  final AccountRecord? discoveredAccount;
 }
 
 /// Pure Dart parser for Indian bank/UPI/card SMS, CSV rows, and XML backups.
@@ -74,6 +76,8 @@ class SmsTransactionParser {
 
     final lower = body.toLowerCase();
     final last4 = _acctLast4Regex.firstMatch(body)?.group(1);
+    final isCreditCardText =
+        lower.contains('credit card') || lower.contains('card ending');
     final matchedAccount = _matchAccount(last4, body, knownAccounts);
 
     final avlBalMatch = _avlBalRegex.firstMatch(body);
@@ -86,30 +90,12 @@ class SmsTransactionParser {
         ? MoneyFormat.parseRupeesToPaise(avlLimitMatch.group(1)!)
         : null;
 
-    BalanceObservation? obs;
-    if ((balPaise != null || limitPaise != null) && matchedAccount != null) {
-      obs = BalanceObservation(
-        id: 'obs_$id',
-        accountId: matchedAccount.id,
-        observedAt: receivedAt,
-        balancePaise: balPaise ?? 0,
-        availableCreditPaise: limitPaise,
-        sourceId: archive.id,
-        isValid: balPaise != null || limitPaise != null,
-      );
-    }
-
     // Extract primary transaction amount (first monetary mention before Avl Bal if any).
     final amountMatch = _amountRegex.firstMatch(body);
     final amountPaise = amountMatch != null
         ? MoneyFormat.parseRupeesToPaise(amountMatch.group(1)!)
         : null;
 
-    if (amountPaise == null || amountPaise <= 0) {
-      return ParsedSmsResult(archive: archive, balanceObservation: obs);
-    }
-
-    // Ignore pure balance alerts with no debit/credit action verb.
     final isDebit = lower.contains('debited') ||
         lower.contains('spent') ||
         lower.contains('paid') ||
@@ -122,17 +108,64 @@ class SmsTransactionParser {
         lower.contains('deposited') ||
         lower.contains('refund');
 
-    if (!isDebit && !isCredit) {
-      return ParsedSmsResult(archive: archive, balanceObservation: obs);
+    final hasFinancialSignal = balPaise != null ||
+        limitPaise != null ||
+        ((amountPaise != null && amountPaise > 0) && (isDebit || isCredit));
+
+    AccountRecord? discoveredAccount;
+    AccountRecord? targetAccount = matchedAccount;
+    if (targetAccount == null && hasFinancialSignal) {
+      final cleanInst = sender.replaceAll(RegExp(r'^[A-Z]{2}-'), '').trim();
+      final inst = cleanInst.isEmpty ? 'Bank' : cleanInst;
+      final acctLast4 = last4 ?? '0000';
+      final kind =
+          isCreditCardText ? AccountKind.creditCard : AccountKind.bank;
+      discoveredAccount = AccountRecord(
+        id: isCreditCardText ? 'acct_card_$acctLast4' : 'acct_bank_$acctLast4',
+        name: '$inst ${isCreditCardText ? 'Card' : 'Bank'}',
+        institution: inst,
+        last4: acctLast4,
+        kind: kind,
+      );
+      targetAccount = discoveredAccount;
     }
 
-    final isCreditCardText =
-        lower.contains('credit card') || lower.contains('card ending') || matchedAccount?.kind == AccountKind.creditCard;
+    BalanceObservation? obs;
+    if ((balPaise != null || limitPaise != null) && targetAccount != null) {
+      obs = BalanceObservation(
+        id: 'obs_$id',
+        accountId: targetAccount.id,
+        observedAt: receivedAt,
+        balancePaise: balPaise ?? 0,
+        availableCreditPaise: limitPaise,
+        sourceId: archive.id,
+        isValid: balPaise != null || limitPaise != null,
+      );
+    }
+
+    if (amountPaise == null || amountPaise <= 0) {
+      return ParsedSmsResult(
+        archive: archive,
+        balanceObservation: obs,
+        discoveredAccount: discoveredAccount,
+      );
+    }
+
+    if (!isDebit && !isCredit) {
+      return ParsedSmsResult(
+        archive: archive,
+        balanceObservation: obs,
+        discoveredAccount: discoveredAccount,
+      );
+    }
+
+    final resolvedCard = isCreditCardText ||
+        targetAccount?.kind == AccountKind.creditCard;
     final isUpiText = lower.contains('upi') || lower.contains('vpa') || lower.contains('@');
-    final isCardFundedUpi = isCreditCardText && isUpiText;
+    final isCardFundedUpi = resolvedCard && isUpiText;
 
     final PaymentMethod method;
-    if (isCreditCardText) {
+    if (resolvedCard) {
       method = PaymentMethod.creditCard;
     } else if (isUpiText) {
       method = PaymentMethod.upi;
@@ -167,7 +200,7 @@ class SmsTransactionParser {
     final txn = FinancialTransaction(
       id: 'txn_$id',
       fingerprint: fp,
-      accountId: matchedAccount?.id ?? 'acct_default_bank',
+      accountId: targetAccount?.id ?? 'acct_default_bank',
       flow: flow,
       amountPaise: amountPaise,
       isDebit: isDebit,
@@ -183,6 +216,7 @@ class SmsTransactionParser {
       archive: archive,
       transaction: txn,
       balanceObservation: obs,
+      discoveredAccount: discoveredAccount,
     );
   }
 

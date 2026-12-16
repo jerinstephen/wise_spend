@@ -5,11 +5,21 @@ import android.content.BroadcastReceiver
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
+import android.provider.Telephony
 import com.example.wise_spend.widget.MoneyWidgetProvider
 
 class SmsBroadcastReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
-        if (intent.action != "android.provider.Telephony.SMS_RECEIVED") return
+        if (intent.action != Telephony.Sms.Intents.SMS_RECEIVED_ACTION) return
+        val messages = Telephony.Sms.Intents.getMessagesFromIntent(intent)
+        for (msg in messages) {
+            val address = msg.originatingAddress ?: ""
+            val body = msg.messageBody ?: ""
+            val ts = msg.timestampMillis
+            if (body.isNotEmpty() && SmsInboxReader.isFinanceMessage(body)) {
+                LiveSmsBus.emit(address, body, ts)
+            }
+        }
         val manager = AppWidgetManager.getInstance(context)
         val ids = manager.getAppWidgetIds(
             ComponentName(context, MoneyWidgetProvider::class.java)

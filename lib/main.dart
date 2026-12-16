@@ -3,6 +3,7 @@ import 'dart:io';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
 import 'package:workmanager/workmanager.dart';
 
 import 'core/time_utils.dart';
@@ -77,12 +78,19 @@ Future<void> main() async {
   );
 }
 
+final appRouterProvider = Provider<GoRouter>((ref) {
+  final router = createAppRouter();
+  ref.onDispose(router.dispose);
+  return router;
+});
+
 class SmsWorkbenchApp extends ConsumerWidget {
   const SmsWorkbenchApp({super.key});
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final prefs = ref.watch(preferencesProvider).asData?.value;
+    final router = ref.watch(appRouterProvider);
     final themeName = prefs?.themeName ?? 'system';
 
     final ThemeMode themeMode = switch (themeName) {
@@ -122,7 +130,7 @@ class SmsWorkbenchApp extends ConsumerWidget {
       theme: lightTheme,
       darkTheme: darkTheme,
       themeMode: themeMode,
-      routerConfig: appRouter,
+      routerConfig: router,
       builder: (context, child) {
         return PinLockGate(child: child ?? const SizedBox.shrink());
       },

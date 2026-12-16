@@ -442,39 +442,15 @@ class SettingsScreen extends ConsumerWidget {
   }
 
   Future<void> _syncSmsInbox(BuildContext context, WidgetRef ref) async {
-    try {
-      final rawMessages = await fetchNativeSmsInbox();
-      final store = ref.read(workbenchStoreProvider);
-      final accounts = await store.getAccounts();
-      final parsed = rawMessages.asMap().entries.map((entry) {
-        final msg = entry.value;
-        final millis = (msg['date'] as num?)?.toInt() ??
-            DateTime.now().millisecondsSinceEpoch;
-        return SmsTransactionParser.parseSms(
-          id: 'inbox_${entry.key}_$millis',
-          sender: (msg['address'] ?? 'BANK').toString(),
-          body: (msg['body'] ?? '').toString(),
-          receivedAt: DateTime.fromMillisecondsSinceEpoch(millis, isUtc: true),
-          knownAccounts: accounts,
-        );
-      }).toList(growable: false);
-
-      final count = await store.ingestParsedResults(parsed);
-      await ref.read(ledgerSnapshotProvider.notifier).refresh();
-      if (context.mounted) {
-        WorkbenchFeedback.show(
-          context,
-          'SMS Sync Complete ($count New Transactions)',
-        );
-      }
-    } catch (_) {
-      if (context.mounted) {
-        WorkbenchFeedback.show(
-          context,
-          'SMS Sync Requires Authorized Permission On Android',
-          isError: true,
-        );
-      }
+    final result = await ref
+        .read(smsSyncControllerProvider.notifier)
+        .ensurePermissionAndSync(forceRequestIfDenied: true);
+    if (context.mounted && result.statusMessage != null) {
+      WorkbenchFeedback.show(
+        context,
+        result.statusMessage!,
+        isError: result.permissionStatus == SmsPermissionStatus.denied,
+      );
     }
   }
 

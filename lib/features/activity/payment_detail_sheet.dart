@@ -48,8 +48,9 @@ class _PaymentDetailSheetState extends ConsumerState<PaymentDetailSheet> {
     _flow = widget.transaction.flow;
     _category = widget.transaction.category;
     _noteController = TextEditingController(text: widget.transaction.note);
-    _tagsController =
-        TextEditingController(text: widget.transaction.tags.join(', '));
+    _tagsController = TextEditingController(
+      text: widget.transaction.tags.join(', '),
+    );
     _splitController = TextEditingController(
       text: widget.transaction.personalSharePaise != null
           ? (widget.transaction.personalSharePaise! / 100).toStringAsFixed(2)
@@ -61,7 +62,9 @@ class _PaymentDetailSheetState extends ConsumerState<PaymentDetailSheet> {
   Future<void> _loadSupportingDetails() async {
     final store = ref.read(workbenchStoreProvider);
     final db = ref.read(databaseProvider);
-    final archiveFuture = store.findSourceArchive(widget.transaction.sourceRecordId);
+    final archiveFuture = store.findSourceArchive(
+      widget.transaction.sourceRecordId,
+    );
     final countFuture = db.countMatchingPayee(widget.transaction.payee);
     final archive = await archiveFuture;
     final count = await countFuture;
@@ -254,8 +257,9 @@ class _PaymentDetailSheetState extends ConsumerState<PaymentDetailSheet> {
             const SizedBox(height: 12),
             TextField(
               controller: _splitController,
-              keyboardType:
-                  const TextInputType.numberWithOptions(decimal: true),
+              keyboardType: const TextInputType.numberWithOptions(
+                decimal: true,
+              ),
               decoration: const InputDecoration(
                 labelText: 'Personal Share Split (₹, Blank For Full Amount)',
                 border: OutlineInputBorder(),
@@ -294,14 +298,17 @@ class _PaymentDetailSheetState extends ConsumerState<PaymentDetailSheet> {
               ExpansionTile(
                 tilePadding: EdgeInsets.zero,
                 title: const Text('Original Source Message'),
-                subtitle: Text('${_archive!.sourceType.toUpperCase()} · ${_archive!.sender}'),
+                subtitle: Text(
+                  '${_archive!.sourceType.toUpperCase()} · ${_archive!.sender}',
+                ),
                 children: [
                   Container(
                     width: double.infinity,
                     padding: const EdgeInsets.all(12),
                     decoration: BoxDecoration(
-                      color: Theme.of(context).colorScheme.surfaceContainerHighest,
-                      borderRadius: BorderRadius.circular(8),
+                      color: Theme.of(context)
+                          .colorScheme
+                          .surfaceContainerHighest,
                     ),
                     child: Text(_archive!.body),
                   ),
@@ -313,7 +320,9 @@ class _PaymentDetailSheetState extends ConsumerState<PaymentDetailSheet> {
               mainAxisAlignment: MainAxisAlignment.end,
               children: [
                 TextButton(
-                  onPressed: _isSaving ? null : () => Navigator.of(context).pop(),
+                  onPressed: _isSaving
+                      ? null
+                      : () => Navigator.of(context).pop(),
                   child: const Text('Cancel'),
                 ),
                 const SizedBox(width: 8),
