@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
 
 import '../../core/money.dart';
 import '../../core/time_utils.dart';
@@ -19,6 +20,11 @@ class DeductionsScreen extends ConsumerWidget {
       appBar: AppBar(
         title: const Text('Deductions'),
         actions: [
+          IconButton(
+            tooltip: 'Notification Alerts',
+            icon: const Icon(Icons.notifications_outlined),
+            onPressed: () => context.push('/alerts'),
+          ),
           IconButton(
             tooltip: 'Add Obligation',
             icon: const Icon(Icons.add),

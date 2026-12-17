@@ -318,7 +318,7 @@ void main() {
         activeClock: Clock.fixed(DateTime.utc(2026, 12, 16, 10, 0)),
       );
 
-      // Insert two unlabelled payee groups: THIS IS TEA (3x ₹100 = ₹300) and Big Shop (1x ₹900)
+      // Insert two unlabelled payee groups: Corner Chai Stall (3x ₹100 = ₹300) and Urban Bazaar (1x ₹900)
       for (var i = 0; i < 3; i++) {
         await store.addManualTransaction(
           FinancialTransaction(
@@ -330,7 +330,7 @@ void main() {
             isDebit: true,
             paymentMethod: PaymentMethod.upi,
             category: 'General Spend',
-            payee: 'THIS IS TEA',
+            payee: 'Corner Chai Stall',
             effectiveAt: DateTime.utc(2026, 12, 10 + i),
           ),
         );
@@ -350,7 +350,7 @@ void main() {
         ),
       );
 
-      // Verify CategoryBatchPlanner ordering (Biggest First: Urban Bazaar ₹900 before THIS IS TEA ₹300)
+      // Verify CategoryBatchPlanner ordering (Biggest First: Urban Bazaar ₹900 before Corner Chai Stall ₹300)
       final allTxns = await db.queryActivity();
       final groups = CategoryBatchPlanner.buildUnlabelledGroups(
         transactions: allTxns,
@@ -358,7 +358,7 @@ void main() {
       );
       expect(groups.length, 2);
       expect(groups.first.payee, 'Urban Bazaar');
-      expect(groups[1].payee, 'THIS IS TEA');
+      expect(groups[1].payee, 'Corner Chai Stall');
       expect(groups[1].paymentCount, 3);
 
       await tester.pumpWidget(
@@ -391,8 +391,8 @@ void main() {
       await tester.tap(find.text('Yes, Food · Label All 1'));
       await _pumpUntil(tester, find.text('Urban Bazaar → Food'));
 
-      // Now Group 2 (THIS IS TEA) is shown, and Undo reverts Urban Bazaar
-      expect(find.text('THIS IS TEA'), findsOneWidget);
+      // Now Group 2 (Corner Chai Stall) is shown, and Undo reverts Urban Bazaar
+      expect(find.text('Corner Chai Stall'), findsOneWidget);
       await tester.tap(find.text('Undo'));
       await _pumpUntil(tester, find.text('Reverted Urban Bazaar Label'));
       expect(find.text('Urban Bazaar'), findsOneWidget);
@@ -675,6 +675,160 @@ void main() {
       expect(find.text('Total Credit Card Spend'), findsOneWidget);
       expect(find.text('Taj Bistro'), findsOneWidget);
       expect(find.text('AXIS ••5511'), findsOneWidget);
+    });
+
+    testWidgets(
+        'PaymentDetailSheet allows marking transaction as Known Vendor & Every Month Commitment',
+        (tester) async {
+      tester.view.physicalSize = const Size(1080, 2200);
+      tester.view.devicePixelRatio = 2.0;
+
+      addTearDown(() {
+        tester.view.resetPhysicalSize();
+        tester.view.resetDevicePixelRatio();
+      });
+
+      final db = WorkbenchDatabase(NativeDatabase.memory());
+      addTearDown(db.close);
+      final fixedClock = Clock.fixed(DateTime.utc(2026, 12, 16, 10, 0));
+      final store = WorkbenchStore(db: db, activeClock: fixedClock);
+
+      await store.addOrUpdateAccount(
+        const AccountRecord(
+          id: 'acct_bank',
+          name: 'HDFC 4821',
+          institution: 'HDFC',
+          last4: '4821',
+          kind: AccountKind.bank,
+        ),
+      );
+      await store.addManualTransaction(
+        FinancialTransaction(
+          id: 'txn_v1',
+          fingerprint: 'fp_v1',
+          accountId: 'acct_bank',
+          flow: FlowType.spend,
+          amountPaise: 1400000,
+          isDebit: true,
+          paymentMethod: PaymentMethod.netBanking,
+          category: 'Utilities',
+          payee: 'WWW AIRTEL IN SI',
+          effectiveAt: DateTime.utc(2026, 12, 14, 9, 0),
+        ),
+      );
+
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            databaseProvider.overrideWithValue(db),
+            useBackgroundIsolateProvider.overrideWithValue(false),
+            clockProvider.overrideWithValue(fixedClock),
+            flavorCapabilitiesProvider.overrideWith(
+              (ref) async => const FlavorCapabilities(
+                flavor: AppFlavor.manual,
+                isIos: false,
+              ),
+            ),
+            securityServiceProvider.overrideWithValue(
+              SecurityService(store: _MemStore()),
+            ),
+          ],
+          child: const SmsWorkbenchApp(),
+        ),
+      );
+
+      await _pumpUntil(tester, find.text('Activity'));
+      await tester.tap(find.text('Activity'));
+      await _pumpUntil(tester, find.text('Airtel'));
+      await tester.tap(find.text('Airtel'));
+      await _pumpUntil(tester, find.text('Mark As Every Month Commitment'));
+      await tester.pump(const Duration(milliseconds: 350));
+
+      await tester.ensureVisible(find.text('Mark As Every Month Commitment'));
+      await tester.tap(find.text('Mark As Every Month Commitment'));
+      await tester.pump();
+      await tester.ensureVisible(find.text('Save Changes'));
+      await tester.tap(find.text('Save Changes'));
+      await _pumpUntil(tester, find.text('Saved Vendor & Every Month Commitment'));
+
+      final comms = await db.select(db.commitments).get();
+      expect(
+        comms.any(
+          (c) =>
+              c.amountPaise == 1400000 &&
+              c.frequency == CommitmentFrequency.monthly.storageKey,
+        ),
+        isTrue,
+      );
+      final monthlyVendors = await db.searchVendors(monthlyOnly: true);
+      expect(
+        monthlyVendors.any((v) => v.name == 'Airtel' && v.isMonthlyCommitment),
+        isTrue,
+      );
+    });
+
+    testWidgets('Alerts screen & Settings display all 6 styled notification channels cleanly',
+        (tester) async {
+      tester.view.physicalSize = const Size(1080, 2400);
+      tester.view.devicePixelRatio = 2.0;
+      addTearDown(() {
+        tester.view.resetPhysicalSize();
+        tester.view.resetDevicePixelRatio();
+      });
+
+      final db = WorkbenchDatabase(NativeDatabase.memory());
+      addTearDown(db.close);
+
+      await tester.pumpWidget(
+        ProviderScope(
+          key: UniqueKey(),
+          overrides: [
+            databaseProvider.overrideWithValue(db),
+            useBackgroundIsolateProvider.overrideWithValue(false),
+            clockProvider.overrideWithValue(
+              Clock.fixed(DateTime.utc(2026, 12, 17, 10, 0)),
+            ),
+            flavorCapabilitiesProvider.overrideWith(
+              (ref) async => const FlavorCapabilities(
+                flavor: AppFlavor.manual,
+                isIos: false,
+              ),
+            ),
+            securityServiceProvider.overrideWithValue(
+              SecurityService(store: _MemStore()),
+            ),
+          ],
+          child: const SmsWorkbenchApp(),
+        ),
+      );
+
+      await _pumpUntil(tester, find.byTooltip('Settings'));
+      await tester.tap(find.byTooltip('Settings'));
+      await _pumpUntil(tester, find.text('Encrypted SWB Backups'));
+
+      await tester.scrollUntilVisible(
+        find.text('Notification Alerts & Feed'),
+        300,
+        scrollable: find.byType(Scrollable).last,
+      );
+      await tester.tap(find.text('Notification Alerts & Feed'));
+      await _pumpUntil(tester, find.text('Notification Alerts'));
+
+      expect(find.textContaining('Spent At Swiggy', findRichText: true), findsOneWidget);
+      expect(find.textContaining('HDFC Bank Code Received', findRichText: true), findsOneWidget);
+      expect(find.textContaining('80% Of Monthly Cap Used', findRichText: true), findsOneWidget);
+      expect(find.textContaining('Card Bill Generates In 2 Days', findRichText: true), findsOneWidget);
+      expect(find.textContaining('Salary Credited', findRichText: true), findsOneWidget);
+      await tester.scrollUntilVisible(
+        find.textContaining('Yesterday You Spent', findRichText: true),
+        200,
+        scrollable: find.byType(Scrollable).last,
+      );
+      expect(find.textContaining('Yesterday You Spent', findRichText: true), findsOneWidget);
+      expect(find.text('Copy Code'), findsOneWidget);
+      expect(find.text('Not A Spend'), findsOneWidget);
+      expect(find.text('Plan Payment'), findsOneWidget);
+      expect(find.text('Open Card'), findsOneWidget);
     });
   });
 }

@@ -8164,6 +8164,482 @@ class AppPreferencesCompanion extends UpdateCompanion<AppPreferenceRow> {
   }
 }
 
+class $VendorsTable extends Vendors with TableInfo<$VendorsTable, VendorRow> {
+  @override
+  final GeneratedDatabase attachedDatabase;
+  final String? _alias;
+  $VendorsTable(this.attachedDatabase, [this._alias]);
+  static const VerificationMeta _aliasKeyMeta = const VerificationMeta(
+    'aliasKey',
+  );
+  @override
+  late final GeneratedColumn<String> aliasKey = GeneratedColumn<String>(
+    'alias_key',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _nameMeta = const VerificationMeta('name');
+  @override
+  late final GeneratedColumn<String> name = GeneratedColumn<String>(
+    'name',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _categoryMeta = const VerificationMeta(
+    'category',
+  );
+  @override
+  late final GeneratedColumn<String> category = GeneratedColumn<String>(
+    'category',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _originMeta = const VerificationMeta('origin');
+  @override
+  late final GeneratedColumn<String> origin = GeneratedColumn<String>(
+    'origin',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _flowMeta = const VerificationMeta('flow');
+  @override
+  late final GeneratedColumn<String> flow = GeneratedColumn<String>(
+    'flow',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+    defaultValue: const Constant('SPEND'),
+  );
+  static const VerificationMeta _isMonthlyCommitmentMeta =
+      const VerificationMeta('isMonthlyCommitment');
+  @override
+  late final GeneratedColumn<bool> isMonthlyCommitment = GeneratedColumn<bool>(
+    'is_monthly_commitment',
+    aliasedName,
+    false,
+    type: DriftSqlType.bool,
+    requiredDuringInsert: false,
+    defaultConstraints: GeneratedColumn.constraintIsAlways(
+      'CHECK ("is_monthly_commitment" IN (0, 1))',
+    ),
+    defaultValue: const Constant(false),
+  );
+  static const VerificationMeta _defaultDueDayMeta = const VerificationMeta(
+    'defaultDueDay',
+  );
+  @override
+  late final GeneratedColumn<int> defaultDueDay = GeneratedColumn<int>(
+    'default_due_day',
+    aliasedName,
+    true,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+  );
+  @override
+  List<GeneratedColumn> get $columns => [
+    aliasKey,
+    name,
+    category,
+    origin,
+    flow,
+    isMonthlyCommitment,
+    defaultDueDay,
+  ];
+  @override
+  String get aliasedName => _alias ?? actualTableName;
+  @override
+  String get actualTableName => $name;
+  static const String $name = 'vendors';
+  @override
+  VerificationContext validateIntegrity(
+    Insertable<VendorRow> instance, {
+    bool isInserting = false,
+  }) {
+    final context = VerificationContext();
+    final data = instance.toColumns(true);
+    if (data.containsKey('alias_key')) {
+      context.handle(
+        _aliasKeyMeta,
+        aliasKey.isAcceptableOrUnknown(data['alias_key']!, _aliasKeyMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_aliasKeyMeta);
+    }
+    if (data.containsKey('name')) {
+      context.handle(
+        _nameMeta,
+        name.isAcceptableOrUnknown(data['name']!, _nameMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_nameMeta);
+    }
+    if (data.containsKey('category')) {
+      context.handle(
+        _categoryMeta,
+        category.isAcceptableOrUnknown(data['category']!, _categoryMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_categoryMeta);
+    }
+    if (data.containsKey('origin')) {
+      context.handle(
+        _originMeta,
+        origin.isAcceptableOrUnknown(data['origin']!, _originMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_originMeta);
+    }
+    if (data.containsKey('flow')) {
+      context.handle(
+        _flowMeta,
+        flow.isAcceptableOrUnknown(data['flow']!, _flowMeta),
+      );
+    }
+    if (data.containsKey('is_monthly_commitment')) {
+      context.handle(
+        _isMonthlyCommitmentMeta,
+        isMonthlyCommitment.isAcceptableOrUnknown(
+          data['is_monthly_commitment']!,
+          _isMonthlyCommitmentMeta,
+        ),
+      );
+    }
+    if (data.containsKey('default_due_day')) {
+      context.handle(
+        _defaultDueDayMeta,
+        defaultDueDay.isAcceptableOrUnknown(
+          data['default_due_day']!,
+          _defaultDueDayMeta,
+        ),
+      );
+    }
+    return context;
+  }
+
+  @override
+  Set<GeneratedColumn> get $primaryKey => {aliasKey};
+  @override
+  VendorRow map(Map<String, dynamic> data, {String? tablePrefix}) {
+    final effectivePrefix = tablePrefix != null ? '$tablePrefix.' : '';
+    return VendorRow(
+      aliasKey: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}alias_key'],
+      )!,
+      name: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}name'],
+      )!,
+      category: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}category'],
+      )!,
+      origin: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}origin'],
+      )!,
+      flow: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}flow'],
+      )!,
+      isMonthlyCommitment: attachedDatabase.typeMapping.read(
+        DriftSqlType.bool,
+        data['${effectivePrefix}is_monthly_commitment'],
+      )!,
+      defaultDueDay: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}default_due_day'],
+      ),
+    );
+  }
+
+  @override
+  $VendorsTable createAlias(String alias) {
+    return $VendorsTable(attachedDatabase, alias);
+  }
+}
+
+class VendorRow extends DataClass implements Insertable<VendorRow> {
+  final String aliasKey;
+  final String name;
+  final String category;
+  final String origin;
+  final String flow;
+  final bool isMonthlyCommitment;
+  final int? defaultDueDay;
+  const VendorRow({
+    required this.aliasKey,
+    required this.name,
+    required this.category,
+    required this.origin,
+    required this.flow,
+    required this.isMonthlyCommitment,
+    this.defaultDueDay,
+  });
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    map['alias_key'] = Variable<String>(aliasKey);
+    map['name'] = Variable<String>(name);
+    map['category'] = Variable<String>(category);
+    map['origin'] = Variable<String>(origin);
+    map['flow'] = Variable<String>(flow);
+    map['is_monthly_commitment'] = Variable<bool>(isMonthlyCommitment);
+    if (!nullToAbsent || defaultDueDay != null) {
+      map['default_due_day'] = Variable<int>(defaultDueDay);
+    }
+    return map;
+  }
+
+  VendorsCompanion toCompanion(bool nullToAbsent) {
+    return VendorsCompanion(
+      aliasKey: Value(aliasKey),
+      name: Value(name),
+      category: Value(category),
+      origin: Value(origin),
+      flow: Value(flow),
+      isMonthlyCommitment: Value(isMonthlyCommitment),
+      defaultDueDay: defaultDueDay == null && nullToAbsent
+          ? const Value.absent()
+          : Value(defaultDueDay),
+    );
+  }
+
+  factory VendorRow.fromJson(
+    Map<String, dynamic> json, {
+    ValueSerializer? serializer,
+  }) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return VendorRow(
+      aliasKey: serializer.fromJson<String>(json['aliasKey']),
+      name: serializer.fromJson<String>(json['name']),
+      category: serializer.fromJson<String>(json['category']),
+      origin: serializer.fromJson<String>(json['origin']),
+      flow: serializer.fromJson<String>(json['flow']),
+      isMonthlyCommitment: serializer.fromJson<bool>(
+        json['isMonthlyCommitment'],
+      ),
+      defaultDueDay: serializer.fromJson<int?>(json['defaultDueDay']),
+    );
+  }
+  @override
+  Map<String, dynamic> toJson({ValueSerializer? serializer}) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return <String, dynamic>{
+      'aliasKey': serializer.toJson<String>(aliasKey),
+      'name': serializer.toJson<String>(name),
+      'category': serializer.toJson<String>(category),
+      'origin': serializer.toJson<String>(origin),
+      'flow': serializer.toJson<String>(flow),
+      'isMonthlyCommitment': serializer.toJson<bool>(isMonthlyCommitment),
+      'defaultDueDay': serializer.toJson<int?>(defaultDueDay),
+    };
+  }
+
+  VendorRow copyWith({
+    String? aliasKey,
+    String? name,
+    String? category,
+    String? origin,
+    String? flow,
+    bool? isMonthlyCommitment,
+    Value<int?> defaultDueDay = const Value.absent(),
+  }) => VendorRow(
+    aliasKey: aliasKey ?? this.aliasKey,
+    name: name ?? this.name,
+    category: category ?? this.category,
+    origin: origin ?? this.origin,
+    flow: flow ?? this.flow,
+    isMonthlyCommitment: isMonthlyCommitment ?? this.isMonthlyCommitment,
+    defaultDueDay: defaultDueDay.present
+        ? defaultDueDay.value
+        : this.defaultDueDay,
+  );
+  VendorRow copyWithCompanion(VendorsCompanion data) {
+    return VendorRow(
+      aliasKey: data.aliasKey.present ? data.aliasKey.value : this.aliasKey,
+      name: data.name.present ? data.name.value : this.name,
+      category: data.category.present ? data.category.value : this.category,
+      origin: data.origin.present ? data.origin.value : this.origin,
+      flow: data.flow.present ? data.flow.value : this.flow,
+      isMonthlyCommitment: data.isMonthlyCommitment.present
+          ? data.isMonthlyCommitment.value
+          : this.isMonthlyCommitment,
+      defaultDueDay: data.defaultDueDay.present
+          ? data.defaultDueDay.value
+          : this.defaultDueDay,
+    );
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('VendorRow(')
+          ..write('aliasKey: $aliasKey, ')
+          ..write('name: $name, ')
+          ..write('category: $category, ')
+          ..write('origin: $origin, ')
+          ..write('flow: $flow, ')
+          ..write('isMonthlyCommitment: $isMonthlyCommitment, ')
+          ..write('defaultDueDay: $defaultDueDay')
+          ..write(')'))
+        .toString();
+  }
+
+  @override
+  int get hashCode => Object.hash(
+    aliasKey,
+    name,
+    category,
+    origin,
+    flow,
+    isMonthlyCommitment,
+    defaultDueDay,
+  );
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      (other is VendorRow &&
+          other.aliasKey == this.aliasKey &&
+          other.name == this.name &&
+          other.category == this.category &&
+          other.origin == this.origin &&
+          other.flow == this.flow &&
+          other.isMonthlyCommitment == this.isMonthlyCommitment &&
+          other.defaultDueDay == this.defaultDueDay);
+}
+
+class VendorsCompanion extends UpdateCompanion<VendorRow> {
+  final Value<String> aliasKey;
+  final Value<String> name;
+  final Value<String> category;
+  final Value<String> origin;
+  final Value<String> flow;
+  final Value<bool> isMonthlyCommitment;
+  final Value<int?> defaultDueDay;
+  final Value<int> rowid;
+  const VendorsCompanion({
+    this.aliasKey = const Value.absent(),
+    this.name = const Value.absent(),
+    this.category = const Value.absent(),
+    this.origin = const Value.absent(),
+    this.flow = const Value.absent(),
+    this.isMonthlyCommitment = const Value.absent(),
+    this.defaultDueDay = const Value.absent(),
+    this.rowid = const Value.absent(),
+  });
+  VendorsCompanion.insert({
+    required String aliasKey,
+    required String name,
+    required String category,
+    required String origin,
+    this.flow = const Value.absent(),
+    this.isMonthlyCommitment = const Value.absent(),
+    this.defaultDueDay = const Value.absent(),
+    this.rowid = const Value.absent(),
+  }) : aliasKey = Value(aliasKey),
+       name = Value(name),
+       category = Value(category),
+       origin = Value(origin);
+  static Insertable<VendorRow> custom({
+    Expression<String>? aliasKey,
+    Expression<String>? name,
+    Expression<String>? category,
+    Expression<String>? origin,
+    Expression<String>? flow,
+    Expression<bool>? isMonthlyCommitment,
+    Expression<int>? defaultDueDay,
+    Expression<int>? rowid,
+  }) {
+    return RawValuesInsertable({
+      if (aliasKey != null) 'alias_key': aliasKey,
+      if (name != null) 'name': name,
+      if (category != null) 'category': category,
+      if (origin != null) 'origin': origin,
+      if (flow != null) 'flow': flow,
+      if (isMonthlyCommitment != null)
+        'is_monthly_commitment': isMonthlyCommitment,
+      if (defaultDueDay != null) 'default_due_day': defaultDueDay,
+      if (rowid != null) 'rowid': rowid,
+    });
+  }
+
+  VendorsCompanion copyWith({
+    Value<String>? aliasKey,
+    Value<String>? name,
+    Value<String>? category,
+    Value<String>? origin,
+    Value<String>? flow,
+    Value<bool>? isMonthlyCommitment,
+    Value<int?>? defaultDueDay,
+    Value<int>? rowid,
+  }) {
+    return VendorsCompanion(
+      aliasKey: aliasKey ?? this.aliasKey,
+      name: name ?? this.name,
+      category: category ?? this.category,
+      origin: origin ?? this.origin,
+      flow: flow ?? this.flow,
+      isMonthlyCommitment: isMonthlyCommitment ?? this.isMonthlyCommitment,
+      defaultDueDay: defaultDueDay ?? this.defaultDueDay,
+      rowid: rowid ?? this.rowid,
+    );
+  }
+
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    if (aliasKey.present) {
+      map['alias_key'] = Variable<String>(aliasKey.value);
+    }
+    if (name.present) {
+      map['name'] = Variable<String>(name.value);
+    }
+    if (category.present) {
+      map['category'] = Variable<String>(category.value);
+    }
+    if (origin.present) {
+      map['origin'] = Variable<String>(origin.value);
+    }
+    if (flow.present) {
+      map['flow'] = Variable<String>(flow.value);
+    }
+    if (isMonthlyCommitment.present) {
+      map['is_monthly_commitment'] = Variable<bool>(isMonthlyCommitment.value);
+    }
+    if (defaultDueDay.present) {
+      map['default_due_day'] = Variable<int>(defaultDueDay.value);
+    }
+    if (rowid.present) {
+      map['rowid'] = Variable<int>(rowid.value);
+    }
+    return map;
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('VendorsCompanion(')
+          ..write('aliasKey: $aliasKey, ')
+          ..write('name: $name, ')
+          ..write('category: $category, ')
+          ..write('origin: $origin, ')
+          ..write('flow: $flow, ')
+          ..write('isMonthlyCommitment: $isMonthlyCommitment, ')
+          ..write('defaultDueDay: $defaultDueDay, ')
+          ..write('rowid: $rowid')
+          ..write(')'))
+        .toString();
+  }
+}
+
 abstract class _$WorkbenchDatabase extends GeneratedDatabase {
   _$WorkbenchDatabase(QueryExecutor e) : super(e);
   $WorkbenchDatabaseManager get managers => $WorkbenchDatabaseManager(this);
@@ -8188,6 +8664,7 @@ abstract class _$WorkbenchDatabase extends GeneratedDatabase {
   );
   late final $SavedSummariesTable savedSummaries = $SavedSummariesTable(this);
   late final $AppPreferencesTable appPreferences = $AppPreferencesTable(this);
+  late final $VendorsTable vendors = $VendorsTable(this);
   late final Index idxTxnEffectiveAt = Index(
     'idx_txn_effective_at',
     'CREATE INDEX idx_txn_effective_at ON transactions (effective_at)',
@@ -8224,6 +8701,7 @@ abstract class _$WorkbenchDatabase extends GeneratedDatabase {
     widgetPlacements,
     savedSummaries,
     appPreferences,
+    vendors,
     idxTxnEffectiveAt,
     idxTxnTopSpends,
     idxTxnAccount,
@@ -12522,6 +13000,255 @@ typedef $$AppPreferencesTableProcessedTableManager =
       AppPreferenceRow,
       PrefetchHooks Function()
     >;
+typedef $$VendorsTableCreateCompanionBuilder = VendorsCompanion Function({
+  required String aliasKey,
+  required String name,
+  required String category,
+  required String origin,
+  Value<String> flow,
+  Value<bool> isMonthlyCommitment,
+  Value<int?> defaultDueDay,
+  Value<int> rowid,
+});
+typedef $$VendorsTableUpdateCompanionBuilder = VendorsCompanion Function({
+  Value<String> aliasKey,
+  Value<String> name,
+  Value<String> category,
+  Value<String> origin,
+  Value<String> flow,
+  Value<bool> isMonthlyCommitment,
+  Value<int?> defaultDueDay,
+  Value<int> rowid,
+});
+
+class $$VendorsTableFilterComposer
+    extends Composer<_$WorkbenchDatabase, $VendorsTable> {
+  $$VendorsTableFilterComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnFilters<String> get aliasKey => $composableBuilder(
+    column: $table.aliasKey,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get name => $composableBuilder(
+    column: $table.name,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get category => $composableBuilder(
+    column: $table.category,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get origin => $composableBuilder(
+    column: $table.origin,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get flow => $composableBuilder(
+    column: $table.flow,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<bool> get isMonthlyCommitment => $composableBuilder(
+    column: $table.isMonthlyCommitment,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get defaultDueDay => $composableBuilder(
+    column: $table.defaultDueDay,
+    builder: (column) => ColumnFilters(column),
+  );
+}
+
+class $$VendorsTableOrderingComposer
+    extends Composer<_$WorkbenchDatabase, $VendorsTable> {
+  $$VendorsTableOrderingComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnOrderings<String> get aliasKey => $composableBuilder(
+    column: $table.aliasKey,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get name => $composableBuilder(
+    column: $table.name,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get category => $composableBuilder(
+    column: $table.category,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get origin => $composableBuilder(
+    column: $table.origin,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get flow => $composableBuilder(
+    column: $table.flow,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<bool> get isMonthlyCommitment => $composableBuilder(
+    column: $table.isMonthlyCommitment,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get defaultDueDay => $composableBuilder(
+    column: $table.defaultDueDay,
+    builder: (column) => ColumnOrderings(column),
+  );
+}
+
+class $$VendorsTableAnnotationComposer
+    extends Composer<_$WorkbenchDatabase, $VendorsTable> {
+  $$VendorsTableAnnotationComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  GeneratedColumn<String> get aliasKey =>
+      $composableBuilder(column: $table.aliasKey, builder: (column) => column);
+
+  GeneratedColumn<String> get name =>
+      $composableBuilder(column: $table.name, builder: (column) => column);
+
+  GeneratedColumn<String> get category =>
+      $composableBuilder(column: $table.category, builder: (column) => column);
+
+  GeneratedColumn<String> get origin =>
+      $composableBuilder(column: $table.origin, builder: (column) => column);
+
+  GeneratedColumn<String> get flow =>
+      $composableBuilder(column: $table.flow, builder: (column) => column);
+
+  GeneratedColumn<bool> get isMonthlyCommitment => $composableBuilder(
+    column: $table.isMonthlyCommitment,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<int> get defaultDueDay => $composableBuilder(
+    column: $table.defaultDueDay,
+    builder: (column) => column,
+  );
+}
+
+class $$VendorsTableTableManager
+    extends
+        RootTableManager<
+          _$WorkbenchDatabase,
+          $VendorsTable,
+          VendorRow,
+          $$VendorsTableFilterComposer,
+          $$VendorsTableOrderingComposer,
+          $$VendorsTableAnnotationComposer,
+          $$VendorsTableCreateCompanionBuilder,
+          $$VendorsTableUpdateCompanionBuilder,
+          (
+            VendorRow,
+            BaseReferences<_$WorkbenchDatabase, $VendorsTable, VendorRow>,
+          ),
+          VendorRow,
+          PrefetchHooks Function()
+        > {
+  $$VendorsTableTableManager(_$WorkbenchDatabase db, $VendorsTable table)
+    : super(
+        TableManagerState(
+          db: db,
+          table: table,
+          createFilteringComposer: () =>
+              $$VendorsTableFilterComposer($db: db, $table: table),
+          createOrderingComposer: () =>
+              $$VendorsTableOrderingComposer($db: db, $table: table),
+          createComputedFieldComposer: () =>
+              $$VendorsTableAnnotationComposer($db: db, $table: table),
+          updateCompanionCallback:
+              ({
+                Value<String> aliasKey = const Value.absent(),
+                Value<String> name = const Value.absent(),
+                Value<String> category = const Value.absent(),
+                Value<String> origin = const Value.absent(),
+                Value<String> flow = const Value.absent(),
+                Value<bool> isMonthlyCommitment = const Value.absent(),
+                Value<int?> defaultDueDay = const Value.absent(),
+                Value<int> rowid = const Value.absent(),
+              }) => VendorsCompanion(
+                aliasKey: aliasKey,
+                name: name,
+                category: category,
+                origin: origin,
+                flow: flow,
+                isMonthlyCommitment: isMonthlyCommitment,
+                defaultDueDay: defaultDueDay,
+                rowid: rowid,
+              ),
+          createCompanionCallback:
+              ({
+                required String aliasKey,
+                required String name,
+                required String category,
+                required String origin,
+                Value<String> flow = const Value.absent(),
+                Value<bool> isMonthlyCommitment = const Value.absent(),
+                Value<int?> defaultDueDay = const Value.absent(),
+                Value<int> rowid = const Value.absent(),
+              }) => VendorsCompanion.insert(
+                aliasKey: aliasKey,
+                name: name,
+                category: category,
+                origin: origin,
+                flow: flow,
+                isMonthlyCommitment: isMonthlyCommitment,
+                defaultDueDay: defaultDueDay,
+                rowid: rowid,
+              ),
+          withReferenceMapper: (p0) => p0
+              .map(
+                (e) => (
+                  e.readTable<$VendorsTable, VendorRow>(table),
+                  BaseReferences<_$WorkbenchDatabase, $VendorsTable, VendorRow>(
+                    db,
+                    table,
+                    e,
+                  ),
+                ),
+              )
+              .toList(),
+          prefetchHooksCallback: null,
+        ),
+      );
+}
+
+typedef $$VendorsTableProcessedTableManager =
+    ProcessedTableManager<
+      _$WorkbenchDatabase,
+      $VendorsTable,
+      VendorRow,
+      $$VendorsTableFilterComposer,
+      $$VendorsTableOrderingComposer,
+      $$VendorsTableAnnotationComposer,
+      $$VendorsTableCreateCompanionBuilder,
+      $$VendorsTableUpdateCompanionBuilder,
+      (
+        VendorRow,
+        BaseReferences<_$WorkbenchDatabase, $VendorsTable, VendorRow>,
+      ),
+      VendorRow,
+      PrefetchHooks Function()
+    >;
 
 class $WorkbenchDatabaseManager {
   final _$WorkbenchDatabase _db;
@@ -12556,4 +13283,6 @@ class $WorkbenchDatabaseManager {
       $$SavedSummariesTableTableManager(_db, _db.savedSummaries);
   $$AppPreferencesTableTableManager get appPreferences =>
       $$AppPreferencesTableTableManager(_db, _db.appPreferences);
+  $$VendorsTableTableManager get vendors =>
+      $$VendorsTableTableManager(_db, _db.vendors);
 }

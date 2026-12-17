@@ -9,6 +9,7 @@ import 'package:workmanager/workmanager.dart';
 import 'core/time_utils.dart';
 import 'core/workbench_theme.dart';
 import 'data/database/workbench_database.dart';
+import 'data/notifications/bill_reminder_service.dart';
 import 'data/repositories/workbench_store.dart';
 import 'features/shared/workbench_widgets.dart';
 import 'features/widget_bridge/money_widget_bridge.dart';
@@ -42,6 +43,11 @@ void workbenchBackgroundDispatcher() {
           isPinLocked: prefs.pinEnabled,
           themeMode: prefs.themeName,
           defaultMonthlyLimitPaise: prefs.monthlyLimitPaise,
+        );
+        await BillReminderService.notifyUpcomingIfNeeded(
+          store: store,
+          snapshot: snapshot,
+          now: now,
         );
       } finally {
         await db.close();

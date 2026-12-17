@@ -85,6 +85,7 @@ void main() {
 
     await tester.pumpWidget(
       ProviderScope(
+        key: UniqueKey(),
         overrides: [
           databaseProvider.overrideWithValue(db),
           useBackgroundIsolateProvider.overrideWithValue(false),
@@ -169,6 +170,7 @@ void main() {
 
     await tester.pumpWidget(
       ProviderScope(
+        key: UniqueKey(),
         overrides: [
           databaseProvider.overrideWithValue(db),
           useBackgroundIsolateProvider.overrideWithValue(false),
@@ -261,6 +263,7 @@ void main() {
 
     await tester.pumpWidget(
       ProviderScope(
+        key: UniqueKey(),
         overrides: [
           databaseProvider.overrideWithValue(db),
           useBackgroundIsolateProvider.overrideWithValue(false),

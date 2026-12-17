@@ -13,6 +13,7 @@ class ParsedSmsResult {
     this.balanceObservation,
     this.discoveredAccount,
     this.discoveredStatement,
+    this.discoveredReminder,
   });
 
   final SourceArchiveRecord archive;
@@ -20,6 +21,7 @@ class ParsedSmsResult {
   final BalanceObservation? balanceObservation;
   final AccountRecord? discoveredAccount;
   final CardStatement? discoveredStatement;
+  final CommitmentItem? discoveredReminder;
 }
 
 /// Pure Dart parser for Indian bank/UPI/card SMS, CSV rows, and XML backups.
@@ -407,7 +409,60 @@ class SmsTransactionParser {
       );
     }
 
-    // Don't fabricate a spend/income transaction from statement/limit/outstanding alerts
+    // Don't fabricate a spend/income transaction from statement/limit/outstanding alerts,
+    // EMI conversion offers, or upcoming EMI/AutoPay reminders.
+    final isEmiConvertOffer = lower.contains('convert to emi') ||
+        lower.contains('convert your purchase') ||
+        lower.contains('split pay') ||
+        lower.contains('emi offer');
+    if (isEmiConvertOffer && !lower.contains('debited')) {
+      return ParsedSmsResult(
+        archive: archive,
+        balanceObservation: obs,
+        discoveredAccount: discoveredAccount,
+        discoveredStatement: discoveredStatement,
+      );
+    }
+
+    final isUpcomingAutoPay = (lower.contains('autopay') ||
+            lower.contains('e-mandate') ||
+            lower.contains('standing instruction')) &&
+        (lower.contains('scheduled') ||
+            lower.contains('upcoming') ||
+            lower.contains('will be debited') ||
+            lower.contains('due on'));
+    final isEmiDueReminder = lower.contains('emi') &&
+        (lower.contains('due') ||
+            lower.contains('reminder') ||
+            lower.contains('upcoming') ||
+            lower.contains('payable')) &&
+        !lower.contains('debited') &&
+        !lower.contains('paid');
+
+    if ((isUpcomingAutoPay || isEmiDueReminder) &&
+        amountPaise != null &&
+        amountPaise > 0) {
+      final reminder = CommitmentItem(
+        id: 'rem_sms_${fp.substring(0, 12)}',
+        title: _extractPayee(body, sender),
+        amountPaise: amountPaise,
+        dueAt: effectiveAt,
+        category: isEmiDueReminder ? 'Loan & EMI' : 'Utilities',
+        accountId: targetAccount?.id,
+        isIncluded: true,
+        isReminderOnly: false,
+        isEstimate: true,
+        frequency: CommitmentFrequency.monthly,
+      );
+      return ParsedSmsResult(
+        archive: archive,
+        balanceObservation: obs,
+        discoveredAccount: discoveredAccount,
+        discoveredStatement: discoveredStatement,
+        discoveredReminder: reminder,
+      );
+    }
+
     final isStatementOrLimitNoticeOnly = (stmtAmountPaise != null ||
             reportedOutstandingPaise != null ||
             availCreditPaise != null) &&

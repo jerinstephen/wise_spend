@@ -7,6 +7,7 @@ import '../engines/card_billing_summary.dart';
 import '../engines/category_batch_planner.dart';
 import '../engines/commitment_engine.dart';
 import '../engines/spending_ledger.dart';
+import '../engines/vendor_intelligence.dart';
 import '../models/financial_models.dart';
 import '../parsers/sms_transaction_parser.dart';
 
@@ -28,6 +29,7 @@ class LedgerResolutionRequest {
     this.savingsToProtectPaise = 0,
     this.nextPaydayUtc,
     this.monthlySalaryPaise,
+    this.vendors = const [],
   });
 
   final List<AccountRecord> accounts;
@@ -46,6 +48,7 @@ class LedgerResolutionRequest {
   final int savingsToProtectPaise;
   final DateTime? nextPaydayUtc;
   final int? monthlySalaryPaise;
+  final List<VendorEntry> vendors;
 }
 
 class TransferSuggestion {
@@ -85,6 +88,7 @@ class LedgerResolutionSnapshot {
       unlabelledPercent: 0,
     ),
     this.dailyPaceSummary,
+    this.recurringForecasts = const [],
   });
 
   final int revision;
@@ -104,6 +108,7 @@ class LedgerResolutionSnapshot {
   final List<UnlabelledPayeeGroup> unlabelledGroups;
   final MonthlyLabelProgress monthlyLabelProgress;
   final DailyPaceSummary? dailyPaceSummary;
+  final List<RecurringBillForecast> recurringForecasts;
 }
 
 class SmsBatchParseRequest {
@@ -334,6 +339,10 @@ class LedgerIsolateResolver {
     final sortedRaw = [...request.transactions]
       ..sort((a, b) => a.effectiveAt.compareTo(b.effectiveAt));
 
+    final vendorMap = <String, VendorEntry>{
+      for (final v in request.vendors) v.aliasKey: v,
+    };
+
     for (final raw in sortedRaw) {
       var txn = raw;
       final primaryIdByFp = seenFingerprints[txn.fingerprint];
@@ -352,7 +361,9 @@ class LedgerIsolateResolver {
         }
       }
 
+      // Normalize & auto-classify known offline vendors when user hasn't explicitly edited.
       if (!txn.hasExplicitUserChoice) {
+        txn = VendorIntelligence.normalizeTransaction(txn, vendorMap);
         for (final rule in request.payeeRules) {
           if (txn.payee
               .toLowerCase()
@@ -489,6 +500,13 @@ class LedgerIsolateResolver {
       fallbackWeeklyLimitPaise: request.weeklyLimitPaise,
     );
 
+    final recurringForecasts = VendorIntelligence.detectRecurringBills(
+      transactions: resolved,
+      catalogByKey: vendorMap,
+      existingCommitments: request.commitments,
+      asOf: asOf,
+    );
+
     return LedgerResolutionSnapshot(
       revision: request.revision,
       resolvedTransactions: resolved,
@@ -509,6 +527,7 @@ class LedgerIsolateResolver {
       unlabelledGroups: unlabelledGroups,
       monthlyLabelProgress: monthlyLabelProgress,
       dailyPaceSummary: dailyPaceSummary,
+      recurringForecasts: recurringForecasts,
     );
   }
 

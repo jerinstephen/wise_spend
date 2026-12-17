@@ -12,11 +12,14 @@ import '../core/flavor.dart';
 import '../core/time_utils.dart';
 import '../data/billing/billing_service.dart';
 import '../data/database/workbench_database.dart';
+import '../data/notifications/bill_reminder_service.dart';
 import '../data/repositories/workbench_store.dart';
 import '../data/security/backup_service.dart';
 import '../data/security/security_service.dart';
 import '../domain/engines/ledger_isolate_resolver.dart';
+import '../domain/engines/notification_alert_engine.dart';
 import '../domain/engines/spending_ledger.dart';
+import '../domain/models/alert_models.dart';
 import '../domain/models/financial_models.dart';
 import '../domain/parsers/sms_transaction_parser.dart';
 import '../features/widget_bridge/money_widget_bridge.dart';
@@ -225,6 +228,33 @@ class PreferencesNotifier extends AsyncNotifier<WorkbenchPreferences> {
     await ref.read(ledgerSnapshotProvider.notifier).refresh();
   }
 
+  Future<void> setNotificationsEnabled(bool enabled) async {
+    await ref
+        .read(workbenchStoreProvider)
+        .setPreference('notificationsEnabled', enabled.toString());
+    if (!enabled) {
+      await BillReminderService.syncNativeChannelPrefs(otpEnabled: false);
+    } else {
+      final current = await future;
+      await BillReminderService.syncNativeChannelPrefs(
+        otpEnabled: current.otpAlertsEnabled,
+      );
+    }
+    ref.invalidateSelf();
+    await future;
+  }
+
+  Future<void> setAlertChannelEnabled(String prefKey, bool enabled) async {
+    await ref
+        .read(workbenchStoreProvider)
+        .setPreference(prefKey, enabled.toString());
+    if (prefKey == 'otpAlertsEnabled') {
+      await BillReminderService.syncNativeChannelPrefs(otpEnabled: enabled);
+    }
+    ref.invalidateSelf();
+    await future;
+  }
+
   Future<void> addCustomCategory(String category) async {
     final trimmed = category.trim();
     if (trimmed.isEmpty) return;
@@ -317,6 +347,8 @@ class LedgerSnapshotNotifier extends AsyncNotifier<LedgerResolutionSnapshot> {
     final useIsolate = ref.watch(useBackgroundIsolateProvider);
     final epoch = ++_activeEpoch;
 
+    await BillReminderService.consumePendingNativeActions(store);
+
     final snapshot = await store.resolveLedger(
       insightsYear: month.year,
       insightsMonth: month.month,
@@ -376,6 +408,11 @@ class LedgerSnapshotNotifier extends AsyncNotifier<LedgerResolutionSnapshot> {
             themeMode: prefs.themeName,
             defaultMonthlyLimitPaise: prefs.monthlyLimitPaise,
           );
+      await BillReminderService.notifyUpcomingIfNeeded(
+        store: store,
+        snapshot: snapshot,
+        now: now,
+      );
     } catch (_) {
       // Non-fatal in test/headless environments.
     }
@@ -470,10 +507,12 @@ final activityTransactionsProvider =
     FutureProvider.autoDispose<List<FinancialTransaction>>((ref) async {
   final filter = ref.watch(activityFilterProvider);
   final snapshot = ref.watch(ledgerSnapshotProvider).asData?.value;
-  final duplicateIds = {
-    for (final t in snapshot?.resolvedTransactions ?? const <FinancialTransaction>[])
-      if (t.isDuplicate) t.id,
-  };
+  final resolvedById = <String, FinancialTransaction>{};
+  final duplicateIds = <String>{};
+  for (final t in snapshot?.resolvedTransactions ?? const <FinancialTransaction>[]) {
+    resolvedById[t.id] = t;
+    if (t.isDuplicate) duplicateIds.add(t.id);
+  }
   final db = ref.watch(databaseProvider);
   final loc = WorkbenchTime.istLocation();
 
@@ -497,7 +536,10 @@ final activityTransactionsProvider =
     accountId: filter.accountId,
     limit: 50,
   );
-  return rows.where((t) => !duplicateIds.contains(t.id)).toList();
+  return rows
+      .where((t) => !duplicateIds.contains(t.id))
+      .map((t) => resolvedById[t.id] ?? t)
+      .toList();
 });
 
 /// Helper to query Android SMS inbox on authorized editions (`sideload`, `playBankSms`).
@@ -692,11 +734,15 @@ class SmsSyncController extends Notifier<SmsSyncState> {
           final accounts = await store.getAccounts();
           final millis = (msg['date'] as num?)?.toInt() ??
               DateTime.now().millisecondsSinceEpoch;
+          final rawSender = (msg['address'] ?? 'BANK').toString();
+          final rawBody = (msg['body'] ?? '').toString();
+          final receivedUtc =
+              DateTime.fromMillisecondsSinceEpoch(millis, isUtc: true);
           final parsed = SmsTransactionParser.parseSms(
             id: 'live_$millis',
-            sender: (msg['address'] ?? 'BANK').toString(),
-            body: (msg['body'] ?? '').toString(),
-            receivedAt: DateTime.fromMillisecondsSinceEpoch(millis, isUtc: true),
+            sender: rawSender,
+            body: rawBody,
+            receivedAt: receivedUtc,
             knownAccounts: accounts,
           );
           final added = await store.ingestParsedResults([parsed]);
@@ -705,6 +751,29 @@ class SmsSyncController extends Notifier<SmsSyncState> {
             await ref.read(ledgerSnapshotProvider.notifier).refresh();
             ref.invalidate(top10SpendsProvider);
             ref.invalidate(activityTransactionsProvider);
+          }
+          final snap = ref.read(ledgerSnapshotProvider).asData?.value;
+          if (snap != null) {
+            final loc = WorkbenchTime.istLocation();
+            final now = WorkbenchTime.now(loc, ref.read(clockProvider));
+            final liveTxn = parsed.transaction == null
+                ? null
+                : snap.resolvedTransactions
+                        .where((t) => t.id == parsed.transaction!.id)
+                        .firstOrNull ??
+                    parsed.transaction;
+            final card = await BillReminderService.notifyLiveSms(
+              store: store,
+              snapshot: snap,
+              accounts: accounts,
+              now: now,
+              rawSender: rawSender,
+              rawBody: rawBody,
+              transaction: liveTxn,
+            );
+            if (card != null) {
+              ref.read(liveAlertFeedProvider.notifier).push(card);
+            }
           }
         } catch (_) {
           // Ignore malformed live event payloads safely.
@@ -719,3 +788,112 @@ final smsSyncControllerProvider =
     NotifierProvider<SmsSyncController, SmsSyncState>(
   SmsSyncController.new,
 );
+
+/// Ephemeral in-app alert feed capturing live alerts (e.g. OTPs, live spends/income)
+/// alongside snapshot-derived Spend, Limit, Bill, Income, and Summary alerts.
+class LiveAlertFeedNotifier extends Notifier<List<RichAlertCard>> {
+  @override
+  List<RichAlertCard> build() => const [];
+
+  void push(RichAlertCard card) {
+    final next = [
+      card,
+      for (final existing in state)
+        if (existing.id != card.id) existing,
+    ];
+    state = next.take(30).toList(growable: false);
+  }
+
+  void dismiss(String id) {
+    state = [
+      for (final item in state)
+        if (item.id != id) item,
+    ];
+  }
+}
+
+final liveAlertFeedProvider =
+    NotifierProvider<LiveAlertFeedNotifier, List<RichAlertCard>>(
+  LiveAlertFeedNotifier.new,
+);
+
+/// Builds the combined in-app styled alert list matching the Android notification cards.
+final alertCenterCardsProvider = Provider.autoDispose<List<RichAlertCard>>((ref) {
+  final snapshot = ref.watch(ledgerSnapshotProvider).asData?.value;
+  final prefs = ref.watch(preferencesProvider).asData?.value;
+  final liveCards = ref.watch(liveAlertFeedProvider);
+  if (snapshot == null) return liveCards;
+
+  final loc = WorkbenchTime.istLocation();
+  final now = WorkbenchTime.now(loc, ref.read(clockProvider));
+  final masked = (prefs?.amountsHidden ?? false) || (prefs?.pinEnabled ?? false);
+
+  final cards = <RichAlertCard>[...liveCards];
+  final seenIds = {for (final c in cards) c.id};
+
+  // Include latest spend and latest income from ledger when available.
+  final activeTxns = snapshot.resolvedTransactions
+      .where((t) => !t.isDuplicate && t.flow != FlowType.excluded && t.flow != FlowType.notMe)
+      .toList()
+    ..sort((a, b) => b.effectiveAt.compareTo(a.effectiveAt));
+
+  final latestSpend = activeTxns
+      .where((t) => t.isDebit && t.flow == FlowType.spend)
+      .firstOrNull;
+  if (latestSpend != null) {
+    final c = NotificationAlertEngine.buildSpendAlert(
+      txn: latestSpend,
+      snapshot: snapshot,
+      accounts: [
+        for (final b in snapshot.bankBalanceResult.perAccount) b.account,
+        for (final d in snapshot.cardDetails) d.card,
+      ],
+      monthlyCapPaise: prefs?.monthlyLimitPaise ?? 2500000,
+      now: now,
+      masked: masked,
+    );
+    if (seenIds.add(c.id)) cards.add(c);
+  }
+
+  final limitCard = NotificationAlertEngine.buildLimitAlert(
+    snapshot: snapshot,
+    monthlyLimitPaise: prefs?.monthlyLimitPaise ?? 2500000,
+    now: now,
+    masked: masked,
+  );
+  if (limitCard != null && seenIds.add(limitCard.id)) {
+    cards.add(limitCard);
+  }
+
+  for (final bill in NotificationAlertEngine.buildBillAlerts(
+    snapshot: snapshot,
+    now: now,
+    masked: masked,
+  )) {
+    if (seenIds.add(bill.id)) cards.add(bill);
+  }
+
+  final latestIncome = activeTxns
+      .where((t) => !t.isDebit && t.flow == FlowType.income)
+      .firstOrNull;
+  if (latestIncome != null) {
+    final inc = NotificationAlertEngine.buildIncomeAlert(
+      txn: latestIncome,
+      snapshot: snapshot,
+      now: now,
+      masked: masked,
+    );
+    if (seenIds.add(inc.id)) cards.add(inc);
+  }
+
+  final summary = NotificationAlertEngine.buildDailySummaryAlert(
+    snapshot: snapshot,
+    now: now,
+    masked: masked,
+  );
+  if (summary != null && seenIds.add(summary.id)) {
+    cards.add(summary);
+  }
+
+  return cards;
+});

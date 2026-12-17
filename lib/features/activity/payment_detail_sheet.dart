@@ -23,10 +23,13 @@ class PaymentDetailSheet extends ConsumerStatefulWidget {
 class _PaymentDetailSheetState extends ConsumerState<PaymentDetailSheet> {
   late FlowType _flow;
   late String _category;
+  late final TextEditingController _vendorController;
   late final TextEditingController _noteController;
   late final TextEditingController _tagsController;
   late final TextEditingController _splitController;
   bool _applyPayeeRule = false;
+  bool _saveAsKnownVendor = false;
+  bool _markMonthlyCommitment = false;
   bool _showSplitField = false;
   int? _matchingPayeeCount;
   bool _isSaving = false;
@@ -37,6 +40,7 @@ class _PaymentDetailSheetState extends ConsumerState<PaymentDetailSheet> {
     super.initState();
     _flow = widget.transaction.flow;
     _category = widget.transaction.category;
+    _vendorController = TextEditingController(text: widget.transaction.payee);
     _noteController = TextEditingController(text: widget.transaction.note);
     _tagsController =
         TextEditingController(text: widget.transaction.tags.join(', '));
@@ -66,6 +70,7 @@ class _PaymentDetailSheetState extends ConsumerState<PaymentDetailSheet> {
 
   @override
   void dispose() {
+    _vendorController.dispose();
     _noteController.dispose();
     _tagsController.dispose();
     _splitController.dispose();
@@ -100,7 +105,11 @@ class _PaymentDetailSheetState extends ConsumerState<PaymentDetailSheet> {
     }
 
     final previous = widget.transaction;
+    final vendorName = _vendorController.text.trim().isNotEmpty
+        ? _vendorController.text.trim()
+        : previous.payee;
     final updated = previous.copyWith(
+      payee: vendorName,
       flow: _flow,
       category: _category,
       note: note,
@@ -123,6 +132,22 @@ class _PaymentDetailSheetState extends ConsumerState<PaymentDetailSheet> {
         );
       }
 
+      if (_saveAsKnownVendor || _markMonthlyCommitment) {
+        final localDate = WorkbenchTime.toLocal(
+          previous.effectiveAt,
+          WorkbenchTime.istLocation(),
+        );
+        await store.saveVendorEntry(
+          rawPayeeOrKey: previous.payee,
+          displayName: vendorName,
+          category: _category,
+          flow: _flow,
+          isMonthlyCommitment: _markMonthlyCommitment,
+          defaultDueDay: localDate.day,
+          typicalAmountPaise: previous.amountPaise,
+        );
+      }
+
       await ref.read(ledgerSnapshotProvider.notifier).refresh();
       ref.invalidate(top10SpendsProvider);
       ref.invalidate(activityTransactionsProvider);
@@ -131,14 +156,17 @@ class _PaymentDetailSheetState extends ConsumerState<PaymentDetailSheet> {
       final messenger = ScaffoldMessenger.of(context);
       Navigator.of(context).pop();
       messenger.hideCurrentSnackBar();
+      final statusText = _markMonthlyCommitment
+          ? 'Saved Vendor & Every Month Commitment'
+          : (_saveAsKnownVendor
+              ? 'Saved Vendor Mapping'
+              : (_applyPayeeRule
+                  ? 'Saved Changes & Applied Rule To $ruleAffected Matching Payments'
+                  : 'Payment Changes Saved'));
       messenger.showSnackBar(
         SnackBar(
           behavior: SnackBarBehavior.floating,
-          content: Text(
-            _applyPayeeRule
-                ? 'Saved Changes & Applied Rule To $ruleAffected Matching Payments'
-                : 'Payment Changes Saved',
-          ),
+          content: Text(statusText),
           action: SnackBarAction(
             label: 'Undo',
             onPressed: () async {
@@ -344,6 +372,20 @@ class _PaymentDetailSheetState extends ConsumerState<PaymentDetailSheet> {
             ),
             const SizedBox(height: 14),
             TextField(
+              controller: _vendorController,
+              decoration: InputDecoration(
+                labelText: 'Vendor Name',
+                hintText: 'Normalized Vendor Or Merchant Name',
+                filled: true,
+                fillColor: colors.tonalPill,
+                border: OutlineInputBorder(
+                  borderRadius: BorderRadius.circular(14),
+                  borderSide: BorderSide.none,
+                ),
+              ),
+            ),
+            const SizedBox(height: 10),
+            TextField(
               controller: _noteController,
               decoration: InputDecoration(
                 labelText: 'Note',
@@ -382,6 +424,37 @@ class _PaymentDetailSheetState extends ConsumerState<PaymentDetailSheet> {
                       : 'Applies To $_matchingPayeeCount Other Unedited Payments. Explicit Edits Are Preserved.',
                   style: TextStyle(color: colors.textMuted, fontSize: 12.5),
                 ),
+              ),
+            ),
+            const SizedBox(height: 8),
+            Card(
+              child: Column(
+                children: [
+                  SwitchListTile(
+                    value: _saveAsKnownVendor,
+                    activeThumbColor: colors.mintAccent,
+                    onChanged: (val) => setState(() => _saveAsKnownVendor = val),
+                    title: const Text('Mark As Known Vendor'),
+                    subtitle: Text(
+                      'Saves Normalized Name & Category To Offline Vendor Database',
+                      style: TextStyle(color: colors.textMuted, fontSize: 12.5),
+                    ),
+                  ),
+                  const Divider(height: 1),
+                  SwitchListTile(
+                    value: _markMonthlyCommitment,
+                    activeThumbColor: colors.pinkAccent,
+                    onChanged: (val) => setState(() {
+                      _markMonthlyCommitment = val;
+                      if (val) _saveAsKnownVendor = true;
+                    }),
+                    title: const Text('Mark As Every Month Commitment'),
+                    subtitle: Text(
+                      'Adds Recurring Monthly EMI / Bill & Sends Due Reminders',
+                      style: TextStyle(color: colors.textMuted, fontSize: 12.5),
+                    ),
+                  ),
+                ],
               ),
             ),
             const SizedBox(height: 10),

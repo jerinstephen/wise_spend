@@ -6,6 +6,7 @@ import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.provider.Telephony
+import com.example.wise_spend.notifications.BillNotificationManager
 import com.example.wise_spend.widget.MoneyWidgetProvider
 
 class SmsBroadcastReceiver : BroadcastReceiver() {
@@ -17,6 +18,7 @@ class SmsBroadcastReceiver : BroadcastReceiver() {
             val body = msg.messageBody ?: ""
             val ts = msg.timestampMillis
             if (body.isNotEmpty() && SmsInboxReader.isFinanceMessage(body)) {
+                BillNotificationManager.showOtpFromSmsIfMatched(context, address, body, ts)
                 LiveSmsBus.emit(address, body, ts)
             }
         }

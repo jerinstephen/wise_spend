@@ -6,16 +6,21 @@ import 'package:timezone/timezone.dart' as tz;
 
 import 'package:wise_spend/core/time_utils.dart';
 import 'package:wise_spend/data/database/workbench_database.dart';
+import 'package:wise_spend/data/notifications/bill_reminder_service.dart';
 import 'package:wise_spend/data/repositories/workbench_store.dart';
 import 'package:wise_spend/domain/engines/bank_balances.dart';
 import 'package:wise_spend/domain/engines/card_billing_summary.dart';
 import 'package:wise_spend/domain/engines/commitment_engine.dart';
 import 'package:wise_spend/domain/engines/ledger_isolate_resolver.dart';
+import 'package:wise_spend/domain/engines/notification_alert_engine.dart';
+import 'package:wise_spend/domain/engines/vendor_intelligence.dart';
+import 'package:wise_spend/domain/models/alert_models.dart';
 import 'package:wise_spend/domain/models/financial_models.dart';
 import 'package:wise_spend/domain/parsers/sms_transaction_parser.dart';
 import 'package:wise_spend/features/widget_bridge/money_widget_bridge.dart';
 
 void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
   late tz.Location ist;
 
   setUpAll(() {
@@ -1011,6 +1016,252 @@ void main() {
       expect(cardJson['unbilledDisplay'], '−₹14,600');
       expect(cardJson['totalOutstandingDisplay'], '−₹14,600');
       expect(cardJson['cardPlanLeftDisplay'], '₹85,400 Left');
+    });
+
+    test('Offline Vendor seed normalizes merchants, distinguishes EMI reminder/offer/debit, and detects recurring bills + due alerts', () async {
+      final db = WorkbenchDatabase(NativeDatabase.memory());
+      addTearDown(db.close);
+      final fixedClock = Clock.fixed(DateTime.utc(2026, 12, 16, 10, 0));
+      final store = WorkbenchStore(db: db, activeClock: fixedClock);
+
+      await store.ensureVendorSeeded();
+      final count = await db.countVendors();
+      expect(count, greaterThan(500));
+
+      final mcdResults = await db.searchVendors(query: "McDonald's");
+      expect(mcdResults.any((v) => v.category == 'Food & Dining'), isTrue);
+
+      // Parse SMS types: EMI offer (ignored), AutoPay scheduled (reminder), EMI debited (actual spend)
+      final emiOfferSms = SmsTransactionParser.parseSms(
+        id: 'eo1',
+        sender: 'VM-HDFCBK',
+        body: 'Convert your Rs.25,000 purchase on HDFC Credit Card XX4821 to EMI offer at 14% APR.',
+        receivedAt: DateTime.utc(2026, 12, 15, 10, 0),
+        knownAccounts: const [],
+      );
+      expect(emiOfferSms.transaction, isNull);
+
+      final autoPaySched = SmsTransactionParser.parseSms(
+        id: 'ap1',
+        sender: 'VM-HDFCBK',
+        body: 'Your AutoPay mandate for Rs.649.00 to NETFLIX is scheduled on 18-12-2026 from HDFC Bank A/c XX4821.',
+        receivedAt: DateTime.utc(2026, 12, 16, 9, 0),
+        knownAccounts: const [],
+      );
+      expect(autoPaySched.transaction, isNull);
+      expect(autoPaySched.discoveredReminder?.amountPaise, 64900);
+
+      await store.ingestParsedResults([autoPaySched]);
+
+      // Recurring historical EMI (7 Nov & 7 Dec ₹42,889) -> predicts 7 Jan + normalizes merchant
+      await store.addManualTransaction(
+        FinancialTransaction(
+          id: 'emi_nov',
+          fingerprint: 'emi_nov',
+          accountId: 'b_hdfc',
+          flow: FlowType.spend,
+          amountPaise: 4288900,
+          isDebit: true,
+          paymentMethod: PaymentMethod.netBanking,
+          category: 'General Spend',
+          payee: 'BAJAJ HOUSING FINANCE',
+          effectiveAt: DateTime.utc(2026, 11, 7, 9, 0),
+        ),
+      );
+      await store.addManualTransaction(
+        FinancialTransaction(
+          id: 'emi_dec',
+          fingerprint: 'emi_dec',
+          accountId: 'b_hdfc',
+          flow: FlowType.spend,
+          amountPaise: 4288900,
+          isDebit: true,
+          paymentMethod: PaymentMethod.netBanking,
+          category: 'General Spend',
+          payee: 'BAJAJ HOUSING FINANCE',
+          effectiveAt: DateTime.utc(2026, 12, 7, 9, 0),
+        ),
+      );
+      // Manual edit on another payment MUST be preserved over vendor catalog!
+      await store.addManualTransaction(
+        FinancialTransaction(
+          id: 'manual_spot',
+          fingerprint: 'manual_spot',
+          accountId: 'b_hdfc',
+          flow: FlowType.spend,
+          amountPaise: 11900,
+          isDebit: true,
+          paymentMethod: PaymentMethod.upi,
+          category: 'Gifts',
+          payee: 'SPOTIFYINDIA',
+          effectiveAt: DateTime.utc(2026, 12, 16, 8, 0),
+          hasExplicitUserChoice: true,
+        ),
+      );
+
+      final snap = await store.resolveLedger(
+        insightsYear: 2026,
+        insightsMonth: 12,
+        useIsolate: false,
+      );
+
+      // Normalized auto-categorization vs explicit choice preservation
+      final emiDec =
+          snap.resolvedTransactions.firstWhere((t) => t.id == 'emi_dec');
+      expect(emiDec.payee, 'Bajaj Housing Finance');
+      expect(emiDec.category, 'Loan & EMI');
+
+      final manualSpot =
+          snap.resolvedTransactions.firstWhere((t) => t.id == 'manual_spot');
+      expect(manualSpot.payee, 'SPOTIFYINDIA');
+      expect(manualSpot.category, 'Gifts');
+
+      // Recurring detector forecasts 7 Jan ₹42,889 Loan & EMI
+      final emiForecast = snap.recurringForecasts.firstWhere(
+        (f) => f.vendorKey == VendorIntelligence.normalizeKey('Bajaj Housing Finance'),
+      );
+      expect(emiForecast.estimatedPaise, 4288900);
+      expect(emiForecast.expectedDueAt.month, 1);
+      expect(emiForecast.expectedDueAt.day, 7);
+
+      // Due reminders within 3 days includes scheduled Netflix AutoPay on 18 Dec
+      final dueSoon = BillReminderService.findDueCandidates(
+        snapshot: snap,
+        now: tz.TZDateTime(ist, 2026, 12, 16, 15, 0),
+      );
+      expect(dueSoon.any((c) => c.amountPaise == 64900), isTrue);
+    });
+
+    test('NotificationAlertEngine builds Spend, ephemeral OTP (10m), Limit, Bill, Income & Summary cards', () async {
+      final db = WorkbenchDatabase(NativeDatabase.memory());
+      addTearDown(db.close);
+      final fixedClock = Clock.fixed(DateTime.utc(2026, 12, 17, 10, 0));
+      final store = WorkbenchStore(db: db, activeClock: fixedClock);
+      final nowIst = tz.TZDateTime(ist, 2026, 12, 17, 13, 16);
+
+      // Ephemeral OTP extraction works without creating any ledger transaction.
+      const otpBody = 'HDFC Bank: Your OTP is 482910 for card XX4821. Never share it with anyone.';
+      final otp = NotificationAlertEngine.extractEphemeralOtp(
+        sender: 'VM-HDFCBK',
+        body: otpBody,
+        receivedAt: nowIst.toUtc(),
+      );
+      expect(otp, isNotNull);
+      expect(otp!.bankName, 'HDFC');
+      expect(otp.code, '482910');
+      expect(
+        SmsTransactionParser.parseSms(
+          id: 'otp_1',
+          sender: 'VM-HDFCBK',
+          body: otpBody,
+          receivedAt: nowIst.toUtc(),
+          knownAccounts: const [],
+        ).transaction,
+        isNull,
+      );
+
+      final otpCard = NotificationAlertEngine.buildOtpAlert(otp);
+      expect(otpCard.channel, AlertChannel.otp);
+      expect(otpCard.timeoutMs, 600000);
+      expect(otpCard.actions.first.label, 'Copy Code');
+      expect(otpCard.actions.first.isPrimaryMint, isTrue);
+
+      await store.addOrUpdateAccount(
+        const AccountRecord(
+          id: 'cc_4821',
+          name: 'HDFC Regalia',
+          institution: 'HDFC',
+          last4: '4821',
+          kind: AccountKind.creditCard,
+          creditLimitPaise: 10000000,
+          statementCloseDay: 19,
+        ),
+      );
+      await store.addManualTransaction(
+        FinancialTransaction(
+          id: 'sp_swiggy',
+          fingerprint: 'sp_swiggy',
+          accountId: 'cc_4821',
+          flow: FlowType.spend,
+          amountPaise: 42000,
+          isDebit: true,
+          paymentMethod: PaymentMethod.creditCard,
+          category: 'Food & Dining',
+          payee: 'Swiggy',
+          effectiveAt: DateTime.utc(2026, 12, 17, 7, 30),
+        ),
+      );
+      await store.addManualTransaction(
+        FinancialTransaction(
+          id: 'sp_cap',
+          fingerprint: 'sp_cap',
+          accountId: 'cc_4821',
+          flow: FlowType.spend,
+          amountPaise: 2400000,
+          isDebit: true,
+          paymentMethod: PaymentMethod.creditCard,
+          category: 'Shopping',
+          payee: 'Electronics',
+          effectiveAt: DateTime.utc(2026, 12, 10, 7, 30),
+        ),
+      );
+      await store.addManualTransaction(
+        FinancialTransaction(
+          id: 'inc_sal',
+          fingerprint: 'inc_sal',
+          accountId: 'bank_1',
+          flow: FlowType.income,
+          amountPaise: 8500000,
+          isDebit: false,
+          paymentMethod: PaymentMethod.netBanking,
+          category: 'Salary',
+          payee: 'Salary',
+          effectiveAt: DateTime.utc(2026, 12, 16, 6, 0),
+        ),
+      );
+
+      final snap = await store.resolveLedger(
+        insightsYear: 2026,
+        insightsMonth: 12,
+        useIsolate: false,
+      );
+
+      final spendTxn =
+          snap.resolvedTransactions.firstWhere((t) => t.id == 'sp_swiggy');
+      final spendCard = NotificationAlertEngine.buildSpendAlert(
+        txn: spendTxn,
+        snapshot: snap,
+        accounts: [for (final d in snap.cardDetails) d.card],
+        monthlyCapPaise: 3000000,
+        now: nowIst,
+      );
+      expect(spendCard.titleMarkup, contains('Spent At Swiggy'));
+      expect(spendCard.actions.map((a) => a.label), ['Not A Spend', 'Change Category']);
+
+      final limitCard = NotificationAlertEngine.buildLimitAlert(
+        snapshot: snap,
+        monthlyLimitPaise: 3000000,
+        now: nowIst,
+      );
+      expect(limitCard?.titleMarkup, contains('% Of Monthly Cap Used'));
+
+      final billCards = NotificationAlertEngine.buildBillAlerts(
+        snapshot: snap,
+        now: nowIst,
+      );
+      expect(
+        billCards.any((b) => b.titleMarkup == 'Card Bill Generates In 2 Days'),
+        isTrue,
+      );
+
+      final incTxn =
+          snap.resolvedTransactions.firstWhere((t) => t.id == 'inc_sal');
+      final incCard = NotificationAlertEngine.buildIncomeAlert(
+        txn: incTxn,
+        snapshot: snap,
+        now: nowIst,
+      );
+      expect(incCard.titleMarkup, contains('<mint>+₹85,000</mint> Salary Credited'));
     });
   });
 }

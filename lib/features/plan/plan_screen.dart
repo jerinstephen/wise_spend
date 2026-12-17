@@ -393,6 +393,125 @@ class _PlanScreenState extends ConsumerState<PlanScreen> {
                       ),
                     );
                   }),
+                if (snapshot.recurringForecasts.any((f) => !f.alreadyCommitted)) ...[
+                  const SizedBox(height: 12),
+                  Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    children: [
+                      Text(
+                        'Upcoming Bills & EMIs (Detected)',
+                        style: TextStyle(
+                          color: colors.textMuted,
+                          fontSize: 12,
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+                      TextButton(
+                        onPressed: () => context.push('/accounts/vendors'),
+                        child: const Text('Vendors'),
+                      ),
+                    ],
+                  ),
+                  ...snapshot.recurringForecasts
+                      .where((f) => !f.alreadyCommitted)
+                      .take(4)
+                      .map((f) {
+                    final due = WorkbenchTime.toLocal(f.expectedDueAt, loc);
+                    return Card(
+                      margin: const EdgeInsets.only(bottom: 8),
+                      child: ListTile(
+                        leading: Container(
+                          width: 44,
+                          height: 44,
+                          decoration: BoxDecoration(
+                            color: colors.tonalPill,
+                            borderRadius: BorderRadius.circular(12),
+                          ),
+                          child: Column(
+                            mainAxisAlignment: MainAxisAlignment.center,
+                            children: [
+                              Text(
+                                shortMonths[due.month - 1].toUpperCase(),
+                                style: TextStyle(
+                                  fontSize: 9,
+                                  color: colors.textMuted,
+                                  fontWeight: FontWeight.w700,
+                                ),
+                              ),
+                              Text(
+                                '${due.day}',
+                                style: const TextStyle(
+                                  fontSize: 15,
+                                  fontWeight: FontWeight.w800,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                        title: Text(
+                          '${f.title} · ${MoneyFormat.formatPaise(f.estimatedPaise, masked: masked)}',
+                          style: const TextStyle(fontWeight: FontWeight.w700),
+                        ),
+                        subtitle: Text(
+                          f.sourceTag,
+                          style: TextStyle(
+                            color: colors.textMuted,
+                            fontSize: 12.5,
+                          ),
+                        ),
+                        trailing: FilledButton(
+                          onPressed: () async {
+                            final store = ref.read(workbenchStoreProvider);
+                            await store.saveVendorEntry(
+                              rawPayeeOrKey: f.vendorKey,
+                              displayName: f.title,
+                              category: f.category,
+                              flow: FlowType.spend,
+                              isMonthlyCommitment: true,
+                              defaultDueDay: due.day,
+                              typicalAmountPaise: f.estimatedPaise,
+                            );
+                            await ref
+                                .read(ledgerSnapshotProvider.notifier)
+                                .refresh();
+                            if (context.mounted) {
+                              WorkbenchFeedback.show(
+                                context,
+                                'Added ${f.title} As Monthly Commitment',
+                              );
+                            }
+                          },
+                          child: const Text('Add'),
+                        ),
+                      ),
+                    );
+                  }),
+                  Padding(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 4,
+                      vertical: 4,
+                    ),
+                    child: Row(
+                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                      children: [
+                        Text(
+                          'Expected Detected Payments',
+                          style: TextStyle(
+                            color: colors.textMuted,
+                            fontSize: 12.5,
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                        AmountText(
+                          snapshot.recurringForecasts
+                              .where((f) => !f.alreadyCommitted)
+                              .fold<int>(0, (s, f) => s + f.estimatedPaise),
+                          style: const TextStyle(fontWeight: FontWeight.w700),
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
                 const SizedBox(height: 18),
                 // Monthly Limits Stepper Card (Page 6)
                 Card(

@@ -418,3 +418,68 @@ class PayeeRule {
   final FlowType flow;
   final DateTime updatedAt;
 }
+
+@immutable
+class VendorEntry {
+  const VendorEntry({
+    required this.aliasKey,
+    required this.name,
+    required this.category,
+    required this.origin,
+    this.flow = FlowType.spend,
+    this.isMonthlyCommitment = false,
+    this.defaultDueDay,
+  });
+
+  final String aliasKey;
+  final String name;
+  final String category;
+  final String origin; // bundled, paytm, map, alias, user
+  final FlowType flow;
+  final bool isMonthlyCommitment;
+  final int? defaultDueDay;
+
+  VendorEntry copyWith({
+    String? name,
+    String? category,
+    String? origin,
+    FlowType? flow,
+    bool? isMonthlyCommitment,
+    int? defaultDueDay,
+  }) {
+    return VendorEntry(
+      aliasKey: aliasKey,
+      name: name ?? this.name,
+      category: category ?? this.category,
+      origin: origin ?? this.origin,
+      flow: flow ?? this.flow,
+      isMonthlyCommitment: isMonthlyCommitment ?? this.isMonthlyCommitment,
+      defaultDueDay: defaultDueDay ?? this.defaultDueDay,
+    );
+  }
+}
+
+@immutable
+class RecurringBillForecast {
+  const RecurringBillForecast({
+    required this.title,
+    required this.vendorKey,
+    required this.category,
+    required this.estimatedPaise,
+    required this.expectedDueAt,
+    required this.sourceTag,
+    required this.occurrenceCount,
+    this.isEstimated = true,
+    this.alreadyCommitted = false,
+  });
+
+  final String title;
+  final String vendorKey;
+  final String category;
+  final int estimatedPaise;
+  final DateTime expectedDueAt;
+  final String sourceTag; // 'Recurring · Estimated', 'AutoPay', 'Monthly Subscription', 'Due Reminder'
+  final int occurrenceCount;
+  final bool isEstimated;
+  final bool alreadyCommitted;
+}

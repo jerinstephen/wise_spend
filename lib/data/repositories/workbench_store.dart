@@ -3,8 +3,10 @@ import 'dart:convert';
 
 import 'package:clock/clock.dart';
 import 'package:drift/drift.dart';
+import 'package:flutter/services.dart';
 
 import '../../domain/engines/ledger_isolate_resolver.dart';
+import '../../domain/engines/vendor_intelligence.dart';
 import '../../domain/models/financial_models.dart';
 import '../../domain/parsers/sms_transaction_parser.dart';
 import '../database/workbench_database.dart';
@@ -31,6 +33,13 @@ class WorkbenchPreferences {
     this.autoLabelObvious = false,
     this.contactsOptIn = false,
     this.expenseLocationOptIn = false,
+    this.notificationsEnabled = true,
+    this.spendAlertsEnabled = true,
+    this.otpAlertsEnabled = true,
+    this.limitAlertsEnabled = true,
+    this.billAlertsEnabled = true,
+    this.incomeAlertsEnabled = true,
+    this.dailySummaryEnabled = true,
   });
 
   final int weeklyLimitPaise;
@@ -53,6 +62,13 @@ class WorkbenchPreferences {
   final bool autoLabelObvious;
   final bool contactsOptIn;
   final bool expenseLocationOptIn;
+  final bool notificationsEnabled;
+  final bool spendAlertsEnabled;
+  final bool otpAlertsEnabled;
+  final bool limitAlertsEnabled;
+  final bool billAlertsEnabled;
+  final bool incomeAlertsEnabled;
+  final bool dailySummaryEnabled;
 }
 
 class BatchLabelUndoToken {
@@ -150,6 +166,13 @@ class WorkbenchStore {
       autoLabelObvious: map['autoLabelObvious'] == 'true',
       contactsOptIn: map['contactsOptIn'] == 'true',
       expenseLocationOptIn: map['expenseLocationOptIn'] == 'true',
+      notificationsEnabled: map['notificationsEnabled'] != 'false',
+      spendAlertsEnabled: map['spendAlertsEnabled'] != 'false',
+      otpAlertsEnabled: map['otpAlertsEnabled'] != 'false',
+      limitAlertsEnabled: map['limitAlertsEnabled'] != 'false',
+      billAlertsEnabled: map['billAlertsEnabled'] != 'false',
+      incomeAlertsEnabled: map['incomeAlertsEnabled'] != 'false',
+      dailySummaryEnabled: map['dailySummaryEnabled'] != 'false',
     );
   }
 
@@ -190,12 +213,159 @@ class WorkbenchStore {
     });
   }
 
+  static List<VendorsCompanion>? _cachedCatalog;
+
+  static Future<List<VendorsCompanion>> _loadBundledCatalog() async {
+    final existing = _cachedCatalog;
+    if (existing != null) return existing;
+    final companions = <VendorsCompanion>[];
+    try {
+      final rawJson = await rootBundle.loadString(
+        'assets/vendor_catalog.json',
+        cache: false,
+      );
+      final decoded = jsonDecode(rawJson) as List<dynamic>;
+      for (final item in decoded) {
+        if (item is! Map) continue;
+        final key = (item['matchKey'] ?? '').toString();
+        final name = (item['displayName'] ?? '').toString();
+        final cat = (item['category'] ?? 'General Spend').toString();
+        final flow = (item['flow'] ?? 'SPEND').toString();
+        final monthly = item['defaultMonthly'] == true;
+        if (key.length < 3 || name.isEmpty) continue;
+        companions.add(
+          VendorsCompanion(
+            aliasKey: Value(key),
+            name: Value(name),
+            category: Value(cat),
+            origin: const Value('bundled'),
+            flow: Value(flow),
+            isMonthlyCommitment: Value(monthly),
+          ),
+        );
+      }
+      if (companions.isNotEmpty) {
+        _cachedCatalog = List<VendorsCompanion>.unmodifiable(companions);
+      }
+    } catch (_) {
+      // Safe fallback when Flutter asset bundle isn't initialized in pure unit tests.
+    }
+    return companions;
+  }
+
+  bool _vendorSeedDone = false;
+
+  /// Seeds offline `Vendors` SQLite table from bundled CSV/online directory
+  /// (`assets/vendor_catalog.json`) without overwriting user-edited entries.
+  Future<void> ensureVendorSeeded() async {
+    if (_vendorSeedDone) return;
+    _vendorSeedDone = true;
+
+    final existingVer = await (db.select(db.appPreferences)
+          ..where((p) => p.key.equals('vendorSeedVersion')))
+        .getSingleOrNull();
+    if (existingVer?.value == '3' && await db.countVendors() > 0) {
+      return;
+    }
+
+    final companions = await _loadBundledCatalog();
+
+    await _serializeWrite(() async {
+      await db.transaction(() async {
+        // Clean obsolete non-user seed rows from older seed formats before seeding v3.
+        await (db.delete(db.vendors)
+              ..where((v) => v.origin.equals('user').not()))
+            .go();
+        for (var i = 0; i < companions.length; i += 100) {
+          final end =
+              (i + 100 < companions.length) ? i + 100 : companions.length;
+          final chunk = companions.sublist(i, end);
+          final placeholders = List.filled(
+            chunk.length,
+            '(?, ?, ?, ?, ?, ?)',
+          ).join(', ');
+          final args = <Object?>[];
+          for (final c in chunk) {
+            args.add(c.aliasKey.value);
+            args.add(c.name.value);
+            args.add(c.category.value);
+            args.add(c.origin.value);
+            args.add(c.flow.value);
+            args.add(c.isMonthlyCommitment.value ? 1 : 0);
+          }
+          await db.customStatement(
+            'INSERT OR IGNORE INTO vendors '
+            '(alias_key, name, category, origin, flow, is_monthly_commitment) '
+            'VALUES $placeholders',
+            args,
+          );
+        }
+        await db.into(db.appPreferences).insertOnConflictUpdate(
+              const AppPreferencesCompanion(
+                key: Value('vendorSeedVersion'),
+                value: Value('3'),
+              ),
+            );
+      });
+    });
+  }
+
+  Future<void> saveVendorEntry({
+    required String rawPayeeOrKey,
+    required String displayName,
+    required String category,
+    required FlowType flow,
+    bool isMonthlyCommitment = false,
+    int? defaultDueDay,
+    int? typicalAmountPaise,
+  }) {
+    return _serializeWrite(() async {
+      final key = VendorIntelligence.normalizeKey(rawPayeeOrKey);
+      if (key.isEmpty) return;
+      await db.transaction(() async {
+        await db.into(db.vendors).insertOnConflictUpdate(
+              VendorsCompanion(
+                aliasKey: Value(key),
+                name: Value(displayName.trim()),
+                category: Value(category),
+                origin: const Value('user'),
+                flow: Value(flow.storageKey),
+                isMonthlyCommitment: Value(isMonthlyCommitment),
+                defaultDueDay: Value(defaultDueDay),
+              ),
+            );
+        if (isMonthlyCommitment &&
+            typicalAmountPaise != null &&
+            typicalAmountPaise > 0) {
+          final now = _clock.now().toUtc();
+          final targetDay = defaultDueDay ?? now.day;
+          final maxDay = DateTime.utc(now.year, now.month + 1, 0).day;
+          final clamped = targetDay > maxDay ? maxDay : targetDay;
+          final due = DateTime.utc(now.year, now.month, clamped, 12);
+          await db.into(db.commitments).insertOnConflictUpdate(
+                CommitmentsCompanion(
+                  id: Value('comm_vendor_$key'),
+                  title: Value(displayName.trim()),
+                  amountPaise: Value(typicalAmountPaise),
+                  dueAt: Value(due),
+                  category: Value(category),
+                  isIncluded: const Value(true),
+                  frequency: Value(CommitmentFrequency.monthly.storageKey),
+                ),
+              );
+        }
+      });
+      _revision++;
+    });
+  }
+
   Future<LedgerResolutionSnapshot> resolveLedger({
     required int insightsYear,
     required int insightsMonth,
     String timeZoneName = 'Asia/Kolkata',
     bool useIsolate = true,
   }) async {
+    await ensureVendorSeeded();
     final prefs = await loadPreferences();
     final accountRows = await db.select(db.accounts).get();
     final obsRows = await db.select(db.balanceObservations).get();
@@ -203,6 +373,7 @@ class WorkbenchStore {
     final stmtRows = await db.select(db.cardStatements).get();
     final commRows = await db.select(db.commitments).get();
     final ruleRows = await db.select(db.payeeRules).get();
+    final vendorRows = await db.select(db.vendors).get();
 
     final accounts = accountRows
         .map(
@@ -289,6 +460,20 @@ class WorkbenchStore {
         )
         .toList(growable: false);
 
+    final vendorsList = vendorRows
+        .map(
+          (r) => VendorEntry(
+            aliasKey: r.aliasKey,
+            name: r.name,
+            category: r.category,
+            origin: r.origin,
+            flow: FlowType.fromStorage(r.flow),
+            isMonthlyCommitment: r.isMonthlyCommitment,
+            defaultDueDay: r.defaultDueDay,
+          ),
+        )
+        .toList(growable: false);
+
     final req = LedgerResolutionRequest(
       accounts: accounts,
       observations: observations,
@@ -306,6 +491,7 @@ class WorkbenchStore {
       savingsToProtectPaise: prefs.savingsToProtectPaise,
       nextPaydayUtc: prefs.nextPaydayAt,
       monthlySalaryPaise: prefs.monthlySalaryPaise,
+      vendors: vendorsList,
     );
 
     final snapshot = useIsolate
@@ -514,10 +700,24 @@ class WorkbenchStore {
     });
   }
 
-  Future<int> ingestParsedResults(List<ParsedSmsResult> results) {
+  Future<int> ingestParsedResults(List<ParsedSmsResult> results) async {
+    await ensureVendorSeeded();
     return _serializeWrite(() async {
       var insertedCount = 0;
       await db.transaction(() async {
+        final vendorRows = await db.select(db.vendors).get();
+        final vendorMap = <String, VendorEntry>{
+          for (final r in vendorRows)
+            r.aliasKey: VendorEntry(
+              aliasKey: r.aliasKey,
+              name: r.name,
+              category: r.category,
+              origin: r.origin,
+              flow: FlowType.fromStorage(r.flow),
+              isMonthlyCommitment: r.isMonthlyCommitment,
+              defaultDueDay: r.defaultDueDay,
+            ),
+        };
         final existingFingerprints = (await (db.selectOnly(db.transactions)
                   ..addColumns([db.transactions.fingerprint]))
                 .get())
@@ -600,16 +800,65 @@ class WorkbenchStore {
                   ),
                 );
           }
+          if (item.discoveredReminder != null) {
+            final rem = item.discoveredReminder!;
+            await db.into(db.commitments).insert(
+                  CommitmentsCompanion(
+                    id: Value(rem.id),
+                    title: Value(rem.title),
+                    amountPaise: Value(rem.amountPaise),
+                    dueAt: Value(rem.dueAt.toUtc()),
+                    category: Value(rem.category),
+                    accountId: Value(rem.accountId),
+                    cardAccountId: Value(rem.cardAccountId),
+                    isIncluded: Value(rem.isIncluded),
+                    isReminderOnly: Value(rem.isReminderOnly),
+                    isEstimate: Value(rem.isEstimate),
+                    frequency: Value(rem.frequency.storageKey),
+                  ),
+                  mode: InsertMode.insertOrIgnore,
+                );
+          }
           if (item.transaction != null) {
-            final txn = item.transaction!;
-            if (existingFingerprints.contains(txn.fingerprint)) {
+            final rawTxn = item.transaction!;
+            if (existingFingerprints.contains(rawTxn.fingerprint)) {
               // Avoid duplicating previously imported transactions.
               continue;
             }
-            existingFingerprints.add(txn.fingerprint);
+            existingFingerprints.add(rawTxn.fingerprint);
+            final txn =
+                VendorIntelligence.normalizeTransaction(rawTxn, vendorMap);
             await db.into(db.transactions).insertOnConflictUpdate(
                   WorkbenchDatabase.transactionToCompanion(txn),
                 );
+            // Auto-match matching unmatched obligation within +/- 7 days of due date.
+            if (txn.isDebit) {
+              final unmatched = await (db.select(db.commitments)
+                    ..where((c) => c.matchedTransactionId.isNull()))
+                  .get();
+              final txnKey = VendorIntelligence.normalizeKey(txn.payee);
+              for (final c in unmatched) {
+                if (c.amountPaise != txn.amountPaise) continue;
+                final dayDiff =
+                    txn.effectiveAt.difference(c.dueAt.toUtc()).inDays.abs();
+                if (dayDiff > 7) continue;
+                final commKey = VendorIntelligence.normalizeKey(c.title);
+                if (commKey == txnKey ||
+                    (commKey.length >= 4 &&
+                        (txnKey.contains(commKey) || commKey.contains(txnKey)))) {
+                  await (db.update(db.commitments)
+                        ..where((row) => row.id.equals(c.id)))
+                      .write(
+                    CommitmentsCompanion(
+                      matchedTransactionId: Value(txn.id),
+                      isReminderOnly: const Value(false),
+                      isUncertainMatch: const Value(false),
+                    ),
+                  );
+                  break;
+                }
+              }
+            }
             insertedCount++;
           }
         }

@@ -3,11 +3,13 @@ import 'dart:io';
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 import 'package:share_plus/share_plus.dart';
 
 import '../../core/money.dart';
+import '../../data/notifications/bill_reminder_service.dart';
 import '../../data/security/backup_service.dart';
 import '../../domain/models/financial_models.dart';
 import '../../domain/parsers/sms_transaction_parser.dart';
@@ -107,6 +109,57 @@ class SettingsScreen extends ConsumerWidget {
             ),
             onTap: () => _importCsvOrXml(context, ref),
           ),
+          ListTile(
+            leading: const Icon(Icons.storefront_outlined),
+            title: const Text('Vendors & Recurring Directory'),
+            subtitle: const Text(
+              'Offline Vendor Rules, Subscriptions & Monthly EMIs',
+            ),
+            trailing: const Icon(Icons.chevron_right),
+            onTap: () => context.push('/accounts/vendors'),
+          ),
+          SwitchListTile(
+            title: const Text('Bill & EMI Notifications'),
+            subtitle: const Text(
+              'Local Reminders For Upcoming EMIs, Bills & AutoPay',
+            ),
+            value: prefs?.notificationsEnabled ?? true,
+            onChanged: (val) async {
+              if (val) {
+                await BillReminderService.requestPermission();
+              }
+              await ref
+                  .read(preferencesProvider.notifier)
+                  .setNotificationsEnabled(val);
+              if (context.mounted) {
+                WorkbenchFeedback.show(
+                  context,
+                  val
+                      ? 'Bill & EMI Notifications Enabled'
+                      : 'Bill & EMI Notifications Disabled',
+                );
+              }
+            },
+          ),
+          ListTile(
+            leading: const Icon(Icons.notifications_active_outlined),
+            title: const Text('Send Test Bill Reminder'),
+            subtitle: const Text(
+              'Check Android Notification Permission & Channel',
+            ),
+            onTap: () async {
+              final ok = await BillReminderService.sendTestReminder();
+              if (context.mounted) {
+                WorkbenchFeedback.show(
+                  context,
+                  ok
+                      ? 'Test Bill Notification Sent'
+                      : 'Enable Notification Permission To Send Alerts',
+                  isError: !ok,
+                );
+              }
+            },
+          ),
           const Divider(),
           Text(
             'Encrypted SWB Backups',
@@ -196,6 +249,105 @@ class SettingsScreen extends ConsumerWidget {
                 }
               },
             ),
+          ListTile(
+            leading: const Icon(Icons.storefront_outlined),
+            title: const Text('Vendors & Recurring Directory'),
+            subtitle: const Text(
+              'Offline Vendor Rules, Subscriptions & Monthly EMIs',
+            ),
+            trailing: const Icon(Icons.chevron_right),
+            onTap: () => context.push('/accounts/vendors'),
+          ),
+          const Divider(),
+          Text(
+            'Notifications & Alerts',
+            style: Theme.of(context).textTheme.titleMedium,
+          ),
+          ListTile(
+            leading: const Icon(Icons.notifications_outlined),
+            title: const Text('Notification Alerts & Feed'),
+            subtitle: const Text(
+              'View Live Spend, OTP, Limit, Bill, Income & Summary Cards',
+            ),
+            trailing: const Icon(Icons.chevron_right),
+            onTap: () => context.push('/alerts'),
+          ),
+          SwitchListTile(
+            title: const Text('Enable Local Notifications'),
+            subtitle: const Text(
+              'Styled Android Shade Alerts For Spends, OTPs, Bills & Limits',
+            ),
+            value: prefs?.notificationsEnabled ?? true,
+            onChanged: (val) async {
+              if (val) {
+                await BillReminderService.requestPermission();
+              }
+              await ref
+                  .read(preferencesProvider.notifier)
+                  .setNotificationsEnabled(val);
+              if (context.mounted) {
+                WorkbenchFeedback.show(
+                  context,
+                  val
+                      ? 'Local Notifications Enabled'
+                      : 'Local Notifications Disabled',
+                );
+              }
+            },
+          ),
+          if (prefs?.notificationsEnabled ?? true) ...[
+            for (final ch in const [
+              ('spendAlertsEnabled', 'Spend Alerts'),
+              ('otpAlertsEnabled', 'One-Time Codes'),
+              ('limitAlertsEnabled', 'Limits'),
+              ('billAlertsEnabled', 'Bills'),
+              ('incomeAlertsEnabled', 'Income'),
+              ('dailySummaryEnabled', 'Daily Summary'),
+            ])
+              SwitchListTile(
+                dense: true,
+                title: Text(ch.$2),
+                value: switch (ch.$1) {
+                  'spendAlertsEnabled' => prefs?.spendAlertsEnabled ?? true,
+                  'otpAlertsEnabled' => prefs?.otpAlertsEnabled ?? true,
+                  'limitAlertsEnabled' => prefs?.limitAlertsEnabled ?? true,
+                  'billAlertsEnabled' => prefs?.billAlertsEnabled ?? true,
+                  'incomeAlertsEnabled' => prefs?.incomeAlertsEnabled ?? true,
+                  _ => prefs?.dailySummaryEnabled ?? true,
+                },
+                onChanged: (val) async {
+                  await ref
+                      .read(preferencesProvider.notifier)
+                      .setAlertChannelEnabled(ch.$1, val);
+                  if (context.mounted) {
+                    WorkbenchFeedback.show(
+                      context,
+                      val ? '${ch.$2} Enabled' : '${ch.$2} Muted',
+                    );
+                  }
+                },
+              ),
+          ],
+          ListTile(
+            leading: const Icon(Icons.notifications_active_outlined),
+            title: const Text('Send Sample Alert Set'),
+            subtitle: const Text(
+              'Preview All 6 Styled Cards In Android Notification Shade',
+            ),
+            onTap: () async {
+              final count =
+                  await BillReminderService.sendSampleAlertShowcase();
+              if (context.mounted) {
+                WorkbenchFeedback.show(
+                  context,
+                  count > 0
+                      ? 'Sent $count Styled Alerts To Android Shade'
+                      : 'Enable Notification Permission To Send Alerts',
+                  isError: count == 0,
+                );
+              }
+            },
+          ),
           const Divider(),
           Text(
             'Appearance & Money Widget',
@@ -239,6 +391,57 @@ class SettingsScreen extends ConsumerWidget {
               await ref.read(ledgerSnapshotProvider.notifier).refresh();
               if (context.mounted) {
                 WorkbenchFeedback.show(context, 'Money Widget Snapshot Updated');
+              }
+            },
+          ),
+          ListTile(
+            leading: const Icon(Icons.storefront_outlined),
+            title: const Text('Vendors & Recurring Directory'),
+            subtitle: const Text(
+              'Offline Vendor Rules, Subscriptions & Monthly EMIs',
+            ),
+            trailing: const Icon(Icons.chevron_right),
+            onTap: () => context.push('/accounts/vendors'),
+          ),
+          SwitchListTile(
+            title: const Text('Bill & EMI Notifications'),
+            subtitle: const Text(
+              'Local Reminders For Upcoming EMIs, Bills & AutoPay',
+            ),
+            value: prefs?.notificationsEnabled ?? true,
+            onChanged: (val) async {
+              if (val) {
+                await BillReminderService.requestPermission();
+              }
+              await ref
+                  .read(preferencesProvider.notifier)
+                  .setNotificationsEnabled(val);
+              if (context.mounted) {
+                WorkbenchFeedback.show(
+                  context,
+                  val
+                      ? 'Bill & EMI Notifications Enabled'
+                      : 'Bill & EMI Notifications Disabled',
+                );
+              }
+            },
+          ),
+          ListTile(
+            leading: const Icon(Icons.notifications_active_outlined),
+            title: const Text('Send Test Bill Reminder'),
+            subtitle: const Text(
+              'Check Android Notification Permission & Channel',
+            ),
+            onTap: () async {
+              final ok = await BillReminderService.sendTestReminder();
+              if (context.mounted) {
+                WorkbenchFeedback.show(
+                  context,
+                  ok
+                      ? 'Test Bill Notification Sent'
+                      : 'Enable Notification Permission To Send Alerts',
+                  isError: !ok,
+                );
               }
             },
           ),

@@ -5,7 +5,9 @@ import '../features/accounts/accounts_screen.dart';
 import '../features/accounts/balance_history_screen.dart';
 import '../features/accounts/cc_activity_screen.dart';
 import '../features/accounts/credit_card_detail_screen.dart';
+import '../features/accounts/vendor_directory_screen.dart';
 import '../features/activity/activity_screen.dart';
+import '../features/alerts/alerts_screen.dart';
 import '../features/insights/insights_screen.dart';
 import '../features/insights/label_spending_screen.dart';
 import '../features/mindful/mindful_screen.dart';
@@ -24,12 +26,16 @@ GoRouter createAppRouter() {
     redirect: (context, state) {
       final uri = state.uri;
       if (uri.scheme == 'smsworkbench') {
+        if (uri.host == 'accounts' && uri.path.isNotEmpty) {
+          return '/accounts${uri.path}';
+        }
         return switch (uri.host) {
           'plan' => '/plan',
           'activity' => '/activity',
           'insights' => '/insights',
           'accounts' => '/accounts',
           'settings' => '/settings',
+          'alerts' => '/alerts',
           _ => '/today',
         };
       }
@@ -95,6 +101,11 @@ GoRouter createAppRouter() {
             ),
           ),
           GoRoute(
+            path: 'vendors',
+            parentNavigatorKey: rootNavigatorKey,
+            builder: (context, state) => const VendorDirectoryScreen(),
+          ),
+          GoRoute(
             path: 'card/:cardId',
             parentNavigatorKey: rootNavigatorKey,
             builder: (context, state) => CreditCardDetailScreen(
@@ -122,6 +133,11 @@ GoRouter createAppRouter() {
         path: '/settings',
         parentNavigatorKey: rootNavigatorKey,
         builder: (context, state) => const SettingsScreen(),
+      ),
+      GoRoute(
+        path: '/alerts',
+        parentNavigatorKey: rootNavigatorKey,
+        builder: (context, state) => const AlertsScreen(),
       ),
       GoRoute(
         path: '/label-spending',

@@ -256,6 +256,10 @@ class Vendors extends Table {
   TextColumn get name => text()();
   TextColumn get category => text()();
   TextColumn get origin => text()();
+  TextColumn get flow => text().withDefault(const Constant('SPEND'))();
+  BoolColumn get isMonthlyCommitment =>
+      boolean().withDefault(const Constant(false))();
+  IntColumn get defaultDueDay => integer().nullable()();
 
   @override
   Set<Column> get primaryKey => {aliasKey};
@@ -286,7 +290,7 @@ class WorkbenchDatabase extends _$WorkbenchDatabase {
       : super(executor ?? _openAppPrivateDatabase());
 
   @override
-  int get schemaVersion => 18;
+  int get schemaVersion => 19;
 
   @override
   MigrationStrategy get migration => MigrationStrategy(
@@ -377,6 +381,11 @@ class WorkbenchDatabase extends _$WorkbenchDatabase {
           }
           if (from < 18) {
             await _ensureColumn(m, commitments, commitments.frequency);
+          }
+          if (from < 19) {
+            await _ensureColumn(m, vendors, vendors.flow);
+            await _ensureColumn(m, vendors, vendors.isMonthlyCommitment);
+            await _ensureColumn(m, vendors, vendors.defaultDueDay);
           }
           await customStatement(
             'CREATE INDEX IF NOT EXISTS idx_txn_effective_at ON transactions (effective_at)',
@@ -707,6 +716,57 @@ class WorkbenchDatabase extends _$WorkbenchDatabase {
               t.category.like(pattern));
     }
     return predicate;
+  }
+
+  /// Focused SQL search on offline Vendor catalog (Rule 11 compliant).
+  Future<List<VendorEntry>> searchVendors({
+    String query = '',
+    bool monthlyOnly = false,
+    int limit = 60,
+    int offset = 0,
+  }) async {
+    final trimmed = query.trim();
+    final q = select(vendors)
+      ..where((v) {
+        Expression<bool> pred = const Constant(true);
+        if (monthlyOnly) {
+          pred = pred & v.isMonthlyCommitment.equals(true);
+        }
+        if (trimmed.isNotEmpty) {
+          final ptn = '%$trimmed%';
+          pred = pred &
+              (v.name.like(ptn) |
+                  v.category.like(ptn) |
+                  v.aliasKey.like(ptn));
+        }
+        return pred;
+      })
+      ..orderBy([
+        (v) => OrderingTerm.desc(v.isMonthlyCommitment),
+        (v) => OrderingTerm.asc(v.name),
+      ])
+      ..limit(limit, offset: offset);
+
+    final rows = await q.get();
+    return rows
+        .map(
+          (r) => VendorEntry(
+            aliasKey: r.aliasKey,
+            name: r.name,
+            category: r.category,
+            origin: r.origin,
+            flow: FlowType.fromStorage(r.flow),
+            isMonthlyCommitment: r.isMonthlyCommitment,
+            defaultDueDay: r.defaultDueDay,
+          ),
+        )
+        .toList(growable: false);
+  }
+
+  Future<int> countVendors() async {
+    final exp = vendors.aliasKey.count();
+    final row = await (selectOnly(vendors)..addColumns([exp])).getSingle();
+    return row.read(exp) ?? 0;
   }
 
   /// Counts non-explicit transactions matching a payee pattern in SQL.

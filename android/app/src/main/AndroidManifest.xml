@@ -91,6 +91,16 @@
             </intent-filter>
         </activity>
 
+        <receiver
+            android:name="com.example.wise_spend.notifications.NotificationActionReceiver"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="com.example.wise_spend.ACTION_COPY_OTP"/>
+                <action android:name="com.example.wise_spend.ACTION_DISMISS_NOTIF"/>
+                <action android:name="com.example.wise_spend.ACTION_MARK_NOT_SPEND"/>
+            </intent-filter>
+        </receiver>
+
         <meta-data
             android:name="flutterEmbedding"
             android:value="2" />
