@@ -85,6 +85,17 @@ class _PlanScreenState extends ConsumerState<PlanScreen> {
               ...comm.unmatchedCommitments,
               ...comm.overdueCommitments,
             ];
+            final coveredCardIds = {
+              for (final c in comm.unmatchedCommitments)
+                if (c.cardAccountId != null) c.cardAccountId!,
+            };
+            final cardObligations = snapshot.cardDetails
+                .where(
+                  (d) =>
+                      !coveredCardIds.contains(d.card.id) &&
+                      d.deductionsLiabilityPaise > 0,
+                )
+                .toList(growable: false);
 
             final catList = {
               ...CategoryBatchPlanner.defaultCategories,
@@ -181,6 +192,17 @@ class _PlanScreenState extends ConsumerState<PlanScreen> {
                           label: 'Bills And EMIs',
                           trailing: AmountText(bills),
                         ),
+                        if (comm.cardLiabilityPaise > 0) ...[
+                          const SizedBox(height: 6),
+                          _allocRow(
+                            dotColor: colors.debtRed,
+                            label: 'CC Outstanding Included',
+                            trailing: AmountText(
+                              comm.cardLiabilityPaise,
+                              debtHighlight: true,
+                            ),
+                          ),
+                        ],
                         const SizedBox(height: 8),
                         Row(
                           children: [
@@ -331,7 +353,7 @@ class _PlanScreenState extends ConsumerState<PlanScreen> {
                     ),
                   ],
                 ),
-                if (upcoming.isEmpty)
+                if (upcoming.isEmpty && cardObligations.isEmpty)
                   Card(
                     child: ListTile(
                       title: const Text('No Upcoming Bills Or Reminders'),
@@ -341,7 +363,7 @@ class _PlanScreenState extends ConsumerState<PlanScreen> {
                       ),
                     ),
                   )
-                else
+                else ...[
                   ...upcoming.take(3).map((item) {
                     final due = WorkbenchTime.toLocal(item.dueAt, loc);
                     return Card(
@@ -393,6 +415,53 @@ class _PlanScreenState extends ConsumerState<PlanScreen> {
                       ),
                     );
                   }),
+                  ...cardObligations.map((d) {
+                    final closeDate = d.cycleWindow.nextCloseDate;
+                    return Card(
+                      margin: const EdgeInsets.only(bottom: 8),
+                      child: ListTile(
+                        leading: Container(
+                          width: 44,
+                          height: 44,
+                          decoration: BoxDecoration(
+                            color: colors.tonalPill,
+                            borderRadius: BorderRadius.circular(12),
+                          ),
+                          child: Column(
+                            mainAxisAlignment: MainAxisAlignment.center,
+                            children: [
+                              Text(
+                                shortMonths[closeDate.month - 1].toUpperCase(),
+                                style: TextStyle(
+                                  fontSize: 9,
+                                  color: colors.textMuted,
+                                  fontWeight: FontWeight.w700,
+                                ),
+                              ),
+                              Text(
+                                '${d.card.dueDay ?? closeDate.day}',
+                                style: const TextStyle(
+                                  fontSize: 15,
+                                  fontWeight: FontWeight.w800,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                        title: Text(
+                          '${d.card.name} ••${d.card.last4} · ${MoneyFormat.formatPaise(d.deductionsLiabilityPaise, masked: masked)}',
+                          style: const TextStyle(fontWeight: FontWeight.w700),
+                        ),
+                        subtitle: Text(
+                          '✓ CC Outstanding Included In Obligations',
+                          style: TextStyle(color: colors.mintAccent),
+                        ),
+                        onTap: () =>
+                            context.push('/accounts/card/${d.card.id}'),
+                      ),
+                    );
+                  }),
+                ],
                 if (snapshot.recurringForecasts.any((f) => !f.alreadyCommitted)) ...[
                   const SizedBox(height: 12),
                   Row(

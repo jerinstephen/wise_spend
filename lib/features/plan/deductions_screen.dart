@@ -36,6 +36,18 @@ class DeductionsScreen extends ConsumerWidget {
         skipLoadingOnReload: true,
         data: (snapshot) {
           final eval = snapshot.commitmentEvaluation;
+          final masked = prefs?.amountsHidden ?? false;
+          final coveredCardIds = {
+            for (final c in eval.unmatchedCommitments)
+              if (c.cardAccountId != null) c.cardAccountId!,
+          };
+          final cardObligations = snapshot.cardDetails
+              .where(
+                (d) =>
+                    !coveredCardIds.contains(d.card.id) &&
+                    d.deductionsLiabilityPaise > 0,
+              )
+              .toList(growable: false);
           return ListView(
             padding: const EdgeInsets.all(16),
             children: [
@@ -43,7 +55,7 @@ class DeductionsScreen extends ConsumerWidget {
                 title: 'After Commitments',
                 subtitle: eval.isShortfall
                     ? 'Shortfall — Obligations & Card Liability Exceed Bank Balance'
-                    : 'Bank Balance Less Obligations & Card Liability (${prefs?.amountsHidden == true ? '₹ ••••••' : MoneyFormat.formatPaise(eval.cardLiabilityPaise)})',
+                    : 'Bank Balance Less Obligations & Card Liability (${masked ? '₹ ••••••' : MoneyFormat.formatPaise(eval.cardLiabilityPaise)})',
                 child: AmountText(
                   eval.afterCommitmentsPaise,
                   debtHighlight: eval.isShortfall,
@@ -64,12 +76,12 @@ class DeductionsScreen extends ConsumerWidget {
               ],
               const SizedBox(height: 16),
               _sectionHeader(context, 'Included Obligations'),
-              if (eval.unmatchedCommitments.isEmpty)
+              if (eval.unmatchedCommitments.isEmpty && cardObligations.isEmpty)
                 const Padding(
                   padding: EdgeInsets.symmetric(vertical: 8),
                   child: Text('No Remaining Included Obligations.'),
                 )
-              else
+              else ...[
                 ...eval.unmatchedCommitments.map(
                   (c) => _commitmentTile(
                     context,
@@ -79,6 +91,36 @@ class DeductionsScreen extends ConsumerWidget {
                     status: 'Included',
                   ),
                 ),
+                ...cardObligations.map(
+                  (d) {
+                    final dueLabel = d.card.dueDay != null
+                        ? 'Due Day ${d.card.dueDay}'
+                        : 'Cycle Close ${d.cycleWindow.nextCloseDate.day}/${d.cycleWindow.nextCloseDate.month}';
+                    final totalDiff =
+                        d.totalOutstandingPaise != d.deductionsLiabilityPaise
+                            ? ' · Total ${MoneyFormat.formatPaise(d.totalOutstandingPaise, masked: masked)}'
+                            : '';
+                    return Card(
+                      margin: const EdgeInsets.only(top: 8),
+                      child: ListTile(
+                        leading: const Icon(Icons.credit_card_outlined),
+                        title: Text(
+                          '${d.card.name} ••${d.card.last4} · Credit Card Outstanding',
+                        ),
+                        subtitle: Text(
+                          'Included · $dueLabel$totalDiff',
+                        ),
+                        trailing: AmountText(
+                          d.deductionsLiabilityPaise,
+                          debtHighlight: true,
+                        ),
+                        onTap: () =>
+                            context.push('/accounts/card/${d.card.id}'),
+                      ),
+                    );
+                  },
+                ),
+              ],
               const SizedBox(height: 16),
               _sectionHeader(context, 'Matched Payments'),
               if (eval.matchedCommitments.isEmpty)

@@ -668,7 +668,27 @@ void main() {
       expect(find.text('₹80,000'), findsOneWidget);
       expect(find.textContaining('1,00,000'), findsNothing);
 
-      // Open CC Activity chip -> verify Taj Bistro & ₹6,000 render
+      // Verify Plan shows CC Outstanding Included and Deductions lists card obligation explicitly
+      await tester.tap(find.text('Plan'));
+      await _pumpUntil(tester, find.text('CC Outstanding Included'));
+      expect(find.text('CC Outstanding Included'), findsOneWidget);
+      expect(find.text('Axis Magnus ••5511 · ₹6,000'), findsOneWidget);
+
+      await tester.tap(find.text('Deductions'));
+      await _pumpUntil(
+        tester,
+        find.text('Axis Magnus ••5511 · Credit Card Outstanding'),
+      );
+      expect(
+        find.text('Axis Magnus ••5511 · Credit Card Outstanding'),
+        findsOneWidget,
+      );
+      await tester.tap(find.byTooltip('Back'));
+      await _pumpUntil(tester, find.text('Plan'));
+
+      // Open CC Activity chip on Today -> verify Taj Bistro & ₹6,000 render
+      await tester.tap(find.text('Today'));
+      await _pumpUntil(tester, find.text('CC Activity'));
       await tester.ensureVisible(find.text('CC Activity'));
       await tester.tap(find.text('CC Activity'));
       await _pumpUntil(tester, find.text('Taj Bistro'));
