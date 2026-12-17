@@ -1,6 +1,8 @@
 import 'dart:convert';
 import 'package:crypto/crypto.dart';
 import 'package:xml/xml.dart';
+import 'package:timezone/timezone.dart' as tz;
+import '../../core/time_utils.dart';
 import '../../core/money.dart';
 import '../models/financial_models.dart';
 
@@ -37,11 +39,11 @@ class SmsTransactionParser {
     caseSensitive: false,
   );
   static final RegExp _hdfcDailyBalRegex = RegExp(
-    r'available\s*balance\b.*?\bas\s+on\b.*?(?:rs\.?|inr|₹)\s*([0-9][0-9,]*(?:\.[0-9]{1,2})?)',
+    r'available\s*bal(?:ance)?\b.*?\bas\s+on\b.*?(?:rs\.?|inr|₹)\s*([0-9][0-9,]*(?:\.[0-9]{1,2})?)',
     caseSensitive: false,
   );
   static final RegExp _hdfcDailyBalAltRegex = RegExp(
-    r'available\s*balance\b[^0-9]*(?:rs\.?|inr|₹)\s*([0-9][0-9,]*(?:\.[0-9]{1,2})?).*?\bas\s+on\b',
+    r'available\s*bal(?:ance)?\b[^0-9]*(?:rs\.?|inr|₹)\s*([0-9][0-9,]*(?:\.[0-9]{1,2})?).*?\bas\s+on\b',
     caseSensitive: false,
   );
   static final RegExp _avlBalRegex = RegExp(
@@ -65,13 +67,22 @@ class SmsTransactionParser {
     caseSensitive: false,
   );
   static final RegExp _bankAcctLast4Regex = RegExp(
-    r'(?:\b(?:a/c|acct|account|sb\s*a/c|ca\s*a/c)\b)\s*(?:no\.?|ending|with)?\s*[xX\*]*([0-9]{4})\b',
+    r'(?:\b(?:a/c|acct|account|sb\s*a/c|ca\s*a/c)\b)\s*(?:no\.?|ending(?:\s+with)?|with)?\s*[xX\*]*([0-9]{4})\b',
     caseSensitive: false,
   );
   static final RegExp _cardLast4Regex = RegExp(
-    r'(?:\b(?:credit\s*card|card)\b)\s*(?:no\.?|ending|with)?\s*[xX\*]*([0-9]{4})\b',
+    r'(?:\b(?:credit\s*card|card)\b)\s*(?:no\.?|ending(?:\s+with)?|with)?\s*[xX\*]*([0-9]{4})\b',
     caseSensitive: false,
   );
+  static final _isoPosting = RegExp(
+    r'\bon\s+(\d{4})-(\d\d)-(\d\d)[: T](\d\d):(\d\d):(\d\d)',
+    caseSensitive: false,
+  );
+  static final _billOffer = RegExp(
+    r'\bbill\s+of\s+(?:rs\.?|inr|₹)\s*([\d,]+(?:\.\d{1,2})?)\s+can be paid in parts',
+    caseSensitive: false,
+  );
+
   static final RegExp _genericXxLast4Regex = RegExp(
     r'\b[xX\*]{2,}([0-9]{4})\b',
     caseSensitive: false,
@@ -81,7 +92,7 @@ class SmsTransactionParser {
     caseSensitive: false,
   );
   static final RegExp _effectiveDateRegex = RegExp(
-    r'(?:\bas\s+on\b|\bon\b|\bdated\b)\s+([0-9]{1,2})[\-/]([0-9]{1,2}|[A-Za-z]{3})[\-/]([0-9]{2,4})',
+    r'(?:\bas\s+on\b|\bon\b|\bdated\b)\s+(?:yesterday\s*:?\s*)?([0-9]{1,2})[\-/]([0-9]{1,2}|[A-Za-z]{3})[\-/]([0-9]{2,4})',
     caseSensitive: false,
   );
   static final RegExp _payeeRegex = RegExp(
@@ -136,6 +147,18 @@ class SmsTransactionParser {
   }
 
   static DateTime parseEffectiveDate(String body, DateTime fallback) {
+    final iso = _isoPosting.firstMatch(body);
+    if (iso != null) {
+      final parts = [for (var i = 1; i <= 6; i++) int.parse(iso.group(i)!)];
+      final date = tz.TZDateTime(WorkbenchTime.istLocation(), parts[0], parts[1],
+          parts[2], parts[3], parts[4], parts[5]);
+      if (date.month != parts[1] || date.day != parts[2] ||
+          date.hour != parts[3] || date.minute != parts[4] ||
+          date.second != parts[5] || date.isAfter(fallback)) {
+        return fallback;
+      }
+      return date.toUtc();
+    }
     final match = _effectiveDateRegex.firstMatch(body);
     if (match == null) return fallback;
     final day = int.tryParse(match.group(1)!);
@@ -165,15 +188,14 @@ class SmsTransactionParser {
     if (month == null || month < 1 || month > 12 || day < 1 || day > 31) {
       return fallback;
     }
-    // Preserve receipt time-of-day when SMS only specifies calendar date.
-    return DateTime.utc(
-      year,
-      month,
-      day,
-      fallback.toUtc().hour,
-      fallback.toUtc().minute,
-      fallback.toUtc().second,
+    // The bank provides a calendar date in India, not a UTC timestamp.
+    final receipt = WorkbenchTime.toLocal(fallback, WorkbenchTime.istLocation());
+    final candidate = tz.TZDateTime(
+      receipt.location, year, month, day, receipt.hour, receipt.minute,
+      receipt.second, receipt.millisecond, receipt.microsecond,
     );
+    if (candidate.day != day || candidate.isAfter(receipt)) return fallback;
+    return candidate.toUtc();
   }
 
   static ParsedSmsResult parseSms({
@@ -206,10 +228,16 @@ class SmsTransactionParser {
     final effectiveAt = parseEffectiveDate(body, receivedAt);
     final referenceNumber = _refRegex.firstMatch(body)?.group(1)?.toUpperCase();
 
+    if (lower.contains('request for cashback') && lower.contains('under process')) {
+      return ParsedSmsResult(archive: archive);
+    }
     final isDebitCardOnly =
         lower.contains('debit card') && !lower.contains('credit card');
     final isCreditCardText = !isDebitCardOnly &&
         (lower.contains('credit card') ||
+            (bank == 'HDFC' && _cardLast4Regex.hasMatch(body) &&
+                (lower.contains('block cc') ||
+                    (lower.contains('payment of') && lower.contains('credited to your card')))) ||
             lower.contains('cc ending') ||
             lower.contains('available credit') ||
             lower.contains('avl cr limit') ||
@@ -238,6 +266,7 @@ class SmsTransactionParser {
 
     // Balance & Credit Card Limit / Outstanding extraction
     int? bankBalPaise;
+    var balanceAt = effectiveAt;
     if (!isCreditCardText || bankLast4 != null) {
       final hdfcDailyMatch = _hdfcDailyBalRegex.firstMatch(body) ??
           _hdfcDailyBalAltRegex.firstMatch(body);
@@ -245,6 +274,18 @@ class SmsTransactionParser {
           (!lower.contains('available credit') ? _avlBalRegex.firstMatch(body) : null);
       if (avlBalMatch != null && !lower.contains('credit limit')) {
         bankBalPaise = MoneyFormat.parseRupeesToPaise(avlBalMatch.group(1)!);
+        if (hdfcDailyMatch != null && bank == 'HDFC') {
+          final zone = WorkbenchTime.istLocation();
+          final day = WorkbenchTime.toLocal(effectiveAt, zone);
+          final nextDay = tz.TZDateTime(zone, day.year, day.month, day.day + 1);
+          if (!nextDay.isAfter(receivedAt)) {
+            // A historical daily report already includes all that day's postings.
+            balanceAt = nextDay.subtract(const Duration(seconds: 1)).toUtc();
+          } else if (RegExp(r'\bas\s+on\s+yesterday\b').hasMatch(lower)) {
+            balanceAt = WorkbenchTime.startOfDay(day)
+                .subtract(const Duration(seconds: 1)).toUtc();
+          }
+        }
       }
     }
 
@@ -258,7 +299,8 @@ class SmsTransactionParser {
         ? MoneyFormat.parseRupeesToPaise(outMatch.group(1)!)
         : null;
 
-    final stmtMatch = _statementAmountRegex.firstMatch(body);
+    final billOffer = bank == 'HDFC' ? _billOffer.firstMatch(body) : null;
+    final stmtMatch = billOffer ?? _statementAmountRegex.firstMatch(body);
     final stmtAmountPaise = stmtMatch != null
         ? MoneyFormat.parseRupeesToPaise(stmtMatch.group(1)!)
         : null;
@@ -266,7 +308,7 @@ class SmsTransactionParser {
     final minDuePaise = minDueMatch != null
         ? (MoneyFormat.parseRupeesToPaise(minDueMatch.group(1)!) ?? 0)
         : 0;
-    final isEmiOffer = lower.contains('emi') ||
+    final isEmiOffer = billOffer != null || lower.contains('emi') ||
         lower.contains('split pay') ||
         lower.contains('convert to emi');
 
@@ -329,7 +371,7 @@ class SmsTransactionParser {
       obs = BalanceObservation(
         id: 'obs_$id',
         accountId: targetAccount.id,
-        observedAt: effectiveAt,
+        observedAt: balanceAt,
         balancePaise: shouldEmitBankObs ? bankBalPaise : 0,
         availableCreditPaise: availCreditPaise,
         reportedOutstandingPaise: reportedOutstandingPaise,
@@ -342,12 +384,23 @@ class SmsTransactionParser {
     if (isCreditCardText &&
         stmtAmountPaise != null &&
         targetAccount != null) {
+      var close = effectiveAt;
+      if (billOffer != null) {
+        // The offer quotes the previous bill. Its delivery date is not the close.
+        final local = WorkbenchTime.toLocal(receivedAt, WorkbenchTime.istLocation());
+        final window = WorkbenchTime.statementCycleFor(
+          asOf: local,
+          configuredCloseDay: targetAccount.statementCloseDay > 0
+              ? targetAccount.statementCloseDay : 19,
+        );
+        close = window.cycleStart.subtract(const Duration(seconds: 1)).toUtc();
+      }
       discoveredStatement = CardStatement(
         id: 'stmt_${targetAccount.id}_${effectiveAt.millisecondsSinceEpoch}',
         cardAccountId: targetAccount.id,
-        cycleStart: effectiveAt.subtract(const Duration(days: 30)),
-        cycleClose: effectiveAt,
-        dueDate: effectiveAt.add(const Duration(days: 18)),
+        cycleStart: close.subtract(const Duration(days: 30)),
+        cycleClose: close,
+        dueDate: close.add(const Duration(days: 18)),
         statementBalancePaise: stmtAmountPaise,
         minimumDuePaise: minDuePaise,
         isEmiOffer: isEmiOffer,
@@ -365,7 +418,7 @@ class SmsTransactionParser {
         !lower.contains('received') &&
         !lower.contains('payment received');
 
-    if (!hasTxnSignal || isStatementOrLimitNoticeOnly) {
+    if (billOffer != null || !hasTxnSignal || isStatementOrLimitNoticeOnly) {
       return ParsedSmsResult(
         archive: archive,
         balanceObservation: obs,

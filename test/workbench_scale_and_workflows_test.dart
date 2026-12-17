@@ -530,6 +530,19 @@ void main() {
       await tester.tap(find.text('Accounts & Cards'));
       await _pumpUntil(tester, find.text('Credit Card Center'));
 
+      await tester.tap(find.byTooltip('Account options'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Hide account from bank totals'));
+      await _pumpUntil(tester, find.text('Restore hidden accounts (1)'));
+      expect(find.byTooltip('Account options'), findsNothing);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Restore hidden accounts (1)'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Restore'));
+      await _pumpUntil(tester, find.byTooltip('Account options'));
+      await tester.pumpAndSettle();
+      expect(find.byTooltip('Account options'), findsOneWidget);
+
       // Unmasked: shows Since Previous Report, Balance & Transaction History, Daily Cycle Allowance
       expect(find.textContaining('Since Previous Report:'), findsOneWidget);
       expect(find.text('Balance & Transaction History'), findsOneWidget);
@@ -575,6 +588,93 @@ void main() {
       await tester.pump(const Duration(milliseconds: 350));
       expect(find.text('ICICI Coral · ••9034'), findsOneWidget);
       expect(find.text('Hide Card'), findsOneWidget);
+    });
+
+    testWidgets(
+        'Plan private salary shows Left For Month without salary + CC Activity screen shows card spending',
+        (tester) async {
+      tester.view.physicalSize = const Size(1080, 2200);
+      tester.view.devicePixelRatio = 2.0;
+
+      addTearDown(() {
+        tester.view.resetPhysicalSize();
+        tester.view.resetDevicePixelRatio();
+      });
+
+      final db = WorkbenchDatabase(NativeDatabase.memory());
+      addTearDown(db.close);
+      final fixedClock = Clock.fixed(DateTime.utc(2026, 12, 16, 10, 0));
+      final store = WorkbenchStore(db: db, activeClock: fixedClock);
+
+      await store.setPreference('monthlySalaryPaise', '10000000'); // ₹1,00,000
+      await store.addOrUpdateAccount(
+        const AccountRecord(
+          id: 'acct_cc_axis',
+          name: 'Axis Magnus',
+          institution: 'AXIS',
+          last4: '5511',
+          kind: AccountKind.creditCard,
+          statementCloseDay: 19,
+        ),
+      );
+      await store.addManualTransaction(
+        FinancialTransaction(
+          id: 'txn_cc_axis_1',
+          fingerprint: 'fp_cc_axis_1',
+          accountId: 'acct_cc_axis',
+          flow: FlowType.spend,
+          amountPaise: 600000, // ₹6,000
+          isDebit: true,
+          paymentMethod: PaymentMethod.creditCard,
+          category: 'Dining',
+          payee: 'Taj Bistro',
+          effectiveAt: DateTime.utc(2026, 12, 16, 8, 0),
+        ),
+      );
+      await store.saveCommitment(
+        CommitmentItem(
+          id: 'c_vendor',
+          title: 'Vendor Inventory',
+          amountPaise: 1400000, // ₹14,000
+          dueAt: DateTime.utc(2026, 12, 20, 12, 0),
+          category: 'Vendor & Inventory',
+          frequency: CommitmentFrequency.once,
+        ),
+      );
+
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            databaseProvider.overrideWithValue(db),
+            useBackgroundIsolateProvider.overrideWithValue(false),
+            clockProvider.overrideWithValue(fixedClock),
+            flavorCapabilitiesProvider.overrideWith(
+              (ref) async => const FlavorCapabilities(
+                flavor: AppFlavor.manual,
+                isIos: false,
+              ),
+            ),
+            securityServiceProvider.overrideWithValue(
+              SecurityService(store: _MemStore()),
+            ),
+          ],
+          child: const SmsWorkbenchApp(),
+        ),
+      );
+
+      // Left For Month = 1,00,000 - (14,000 + 6,000) = ₹80,000, Salary ₹1,00,000 never displayed!
+      await _pumpUntil(tester, find.text('What You May Have Left This Month'));
+      expect(find.text('What You May Have Left This Month'), findsOneWidget);
+      expect(find.text('₹80,000'), findsOneWidget);
+      expect(find.textContaining('1,00,000'), findsNothing);
+
+      // Open CC Activity chip -> verify Taj Bistro & ₹6,000 render
+      await tester.ensureVisible(find.text('CC Activity'));
+      await tester.tap(find.text('CC Activity'));
+      await _pumpUntil(tester, find.text('Taj Bistro'));
+      expect(find.text('Total Credit Card Spend'), findsOneWidget);
+      expect(find.text('Taj Bistro'), findsOneWidget);
+      expect(find.text('AXIS ••5511'), findsOneWidget);
     });
   });
 }

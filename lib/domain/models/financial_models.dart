@@ -297,6 +297,23 @@ class CardStatement {
   final bool isEmiOffer;
 }
 
+enum CommitmentFrequency {
+  once('ONCE', 'One-Time'),
+  monthly('MONTHLY', 'Monthly EMI / Loan');
+
+  const CommitmentFrequency(this.storageKey, this.label);
+
+  final String storageKey;
+  final String label;
+
+  static CommitmentFrequency fromStorage(String value) {
+    return CommitmentFrequency.values.firstWhere(
+      (e) => e.storageKey == value,
+      orElse: () => CommitmentFrequency.once,
+    );
+  }
+}
+
 @immutable
 class CommitmentItem {
   const CommitmentItem({
@@ -312,6 +329,7 @@ class CommitmentItem {
     this.isReminderOnly = false,
     this.isEstimate = false,
     this.isUncertainMatch = false,
+    this.frequency = CommitmentFrequency.once,
   });
 
   final String id;
@@ -326,6 +344,41 @@ class CommitmentItem {
   final bool isReminderOnly;
   final bool isEstimate;
   final bool isUncertainMatch;
+  final CommitmentFrequency frequency;
+
+  CommitmentItem copyWith({
+    String? title,
+    int? amountPaise,
+    DateTime? dueAt,
+    String? category,
+    String? accountId,
+    String? cardAccountId,
+    bool? isIncluded,
+    String? matchedTransactionId,
+    bool clearMatchedTransaction = false,
+    bool? isReminderOnly,
+    bool? isEstimate,
+    bool? isUncertainMatch,
+    CommitmentFrequency? frequency,
+  }) {
+    return CommitmentItem(
+      id: id,
+      title: title ?? this.title,
+      amountPaise: amountPaise ?? this.amountPaise,
+      dueAt: dueAt ?? this.dueAt,
+      category: category ?? this.category,
+      accountId: accountId ?? this.accountId,
+      cardAccountId: cardAccountId ?? this.cardAccountId,
+      isIncluded: isIncluded ?? this.isIncluded,
+      matchedTransactionId: clearMatchedTransaction
+          ? null
+          : (matchedTransactionId ?? this.matchedTransactionId),
+      isReminderOnly: isReminderOnly ?? this.isReminderOnly,
+      isEstimate: isEstimate ?? this.isEstimate,
+      isUncertainMatch: isUncertainMatch ?? this.isUncertainMatch,
+      frequency: frequency ?? this.frequency,
+    );
+  }
 }
 
 @immutable

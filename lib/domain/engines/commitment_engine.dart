@@ -10,6 +10,7 @@ class CommitmentEvaluation {
     required this.remainingObligationsPaise,
     this.cardLiabilityPaise = 0,
     required this.afterCommitmentsPaise,
+    this.leftForMonthPaise,
     required this.matchedCommitments,
     required this.unmatchedCommitments,
     required this.overdueCommitments,
@@ -23,6 +24,9 @@ class CommitmentEvaluation {
   /// Null if bank balance is missing/unavailable. Negative value indicates a shortfall.
   final int? afterCommitmentsPaise;
 
+  /// Salary - (EMI + Loan + Commitments + CC Outstanding). Null until salary is configured.
+  final int? leftForMonthPaise;
+
   final List<CommitmentItem> matchedCommitments;
   final List<CommitmentItem> unmatchedCommitments;
   final List<CommitmentItem> overdueCommitments;
@@ -30,6 +34,8 @@ class CommitmentEvaluation {
 
   bool get isShortfall =>
       afterCommitmentsPaise != null && afterCommitmentsPaise! < 0;
+
+  bool get isSalaryConfigured => leftForMonthPaise != null;
 }
 
 class WeeklyAllowanceStatus {
@@ -61,6 +67,7 @@ class CommitmentEngine {
     required Iterable<FinancialTransaction> transactions,
     required tz.TZDateTime asOf,
     Iterable<CardBillingDetail> cardDetails = const [],
+    int? monthlySalaryPaise,
   }) {
     final validTxnIds = transactions
         .where((t) => !t.isDuplicate && t.flow != FlowType.excluded)
@@ -113,12 +120,17 @@ class CommitmentEngine {
     final int? afterCommitmentsPaise = combinedBankBalancePaise == null
         ? null
         : combinedBankBalancePaise - totalReserved;
+    final int? leftForMonthPaise =
+        (monthlySalaryPaise != null && monthlySalaryPaise > 0)
+            ? (monthlySalaryPaise - totalReserved)
+            : null;
 
     return CommitmentEvaluation(
       combinedBankBalancePaise: combinedBankBalancePaise,
       remainingObligationsPaise: totalReserved,
       cardLiabilityPaise: cardLiabilityPaise,
       afterCommitmentsPaise: afterCommitmentsPaise,
+      leftForMonthPaise: leftForMonthPaise,
       matchedCommitments: matched,
       unmatchedCommitments: unmatched,
       overdueCommitments: overdue,

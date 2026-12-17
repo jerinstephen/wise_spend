@@ -4687,6 +4687,18 @@ class $CommitmentsTable extends Commitments
     ),
     defaultValue: const Constant(false),
   );
+  static const VerificationMeta _frequencyMeta = const VerificationMeta(
+    'frequency',
+  );
+  @override
+  late final GeneratedColumn<String> frequency = GeneratedColumn<String>(
+    'frequency',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+    defaultValue: const Constant('ONCE'),
+  );
   @override
   List<GeneratedColumn> get $columns => [
     id,
@@ -4701,6 +4713,7 @@ class $CommitmentsTable extends Commitments
     isReminderOnly,
     isEstimate,
     isUncertainMatch,
+    frequency,
   ];
   @override
   String get aliasedName => _alias ?? actualTableName;
@@ -4808,6 +4821,12 @@ class $CommitmentsTable extends Commitments
         ),
       );
     }
+    if (data.containsKey('frequency')) {
+      context.handle(
+        _frequencyMeta,
+        frequency.isAcceptableOrUnknown(data['frequency']!, _frequencyMeta),
+      );
+    }
     return context;
   }
 
@@ -4865,6 +4884,10 @@ class $CommitmentsTable extends Commitments
         DriftSqlType.bool,
         data['${effectivePrefix}is_uncertain_match'],
       )!,
+      frequency: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}frequency'],
+      )!,
     );
   }
 
@@ -4887,6 +4910,7 @@ class CommitmentRow extends DataClass implements Insertable<CommitmentRow> {
   final bool isReminderOnly;
   final bool isEstimate;
   final bool isUncertainMatch;
+  final String frequency;
   const CommitmentRow({
     required this.id,
     required this.title,
@@ -4900,6 +4924,7 @@ class CommitmentRow extends DataClass implements Insertable<CommitmentRow> {
     required this.isReminderOnly,
     required this.isEstimate,
     required this.isUncertainMatch,
+    required this.frequency,
   });
   @override
   Map<String, Expression> toColumns(bool nullToAbsent) {
@@ -4922,6 +4947,7 @@ class CommitmentRow extends DataClass implements Insertable<CommitmentRow> {
     map['is_reminder_only'] = Variable<bool>(isReminderOnly);
     map['is_estimate'] = Variable<bool>(isEstimate);
     map['is_uncertain_match'] = Variable<bool>(isUncertainMatch);
+    map['frequency'] = Variable<String>(frequency);
     return map;
   }
 
@@ -4945,6 +4971,7 @@ class CommitmentRow extends DataClass implements Insertable<CommitmentRow> {
       isReminderOnly: Value(isReminderOnly),
       isEstimate: Value(isEstimate),
       isUncertainMatch: Value(isUncertainMatch),
+      frequency: Value(frequency),
     );
   }
 
@@ -4968,6 +4995,7 @@ class CommitmentRow extends DataClass implements Insertable<CommitmentRow> {
       isReminderOnly: serializer.fromJson<bool>(json['isReminderOnly']),
       isEstimate: serializer.fromJson<bool>(json['isEstimate']),
       isUncertainMatch: serializer.fromJson<bool>(json['isUncertainMatch']),
+      frequency: serializer.fromJson<String>(json['frequency']),
     );
   }
   @override
@@ -4986,6 +5014,7 @@ class CommitmentRow extends DataClass implements Insertable<CommitmentRow> {
       'isReminderOnly': serializer.toJson<bool>(isReminderOnly),
       'isEstimate': serializer.toJson<bool>(isEstimate),
       'isUncertainMatch': serializer.toJson<bool>(isUncertainMatch),
+      'frequency': serializer.toJson<String>(frequency),
     };
   }
 
@@ -5002,6 +5031,7 @@ class CommitmentRow extends DataClass implements Insertable<CommitmentRow> {
     bool? isReminderOnly,
     bool? isEstimate,
     bool? isUncertainMatch,
+    String? frequency,
   }) => CommitmentRow(
     id: id ?? this.id,
     title: title ?? this.title,
@@ -5019,6 +5049,7 @@ class CommitmentRow extends DataClass implements Insertable<CommitmentRow> {
     isReminderOnly: isReminderOnly ?? this.isReminderOnly,
     isEstimate: isEstimate ?? this.isEstimate,
     isUncertainMatch: isUncertainMatch ?? this.isUncertainMatch,
+    frequency: frequency ?? this.frequency,
   );
   CommitmentRow copyWithCompanion(CommitmentsCompanion data) {
     return CommitmentRow(
@@ -5048,6 +5079,7 @@ class CommitmentRow extends DataClass implements Insertable<CommitmentRow> {
       isUncertainMatch: data.isUncertainMatch.present
           ? data.isUncertainMatch.value
           : this.isUncertainMatch,
+      frequency: data.frequency.present ? data.frequency.value : this.frequency,
     );
   }
 
@@ -5065,7 +5097,8 @@ class CommitmentRow extends DataClass implements Insertable<CommitmentRow> {
           ..write('matchedTransactionId: $matchedTransactionId, ')
           ..write('isReminderOnly: $isReminderOnly, ')
           ..write('isEstimate: $isEstimate, ')
-          ..write('isUncertainMatch: $isUncertainMatch')
+          ..write('isUncertainMatch: $isUncertainMatch, ')
+          ..write('frequency: $frequency')
           ..write(')'))
         .toString();
   }
@@ -5084,6 +5117,7 @@ class CommitmentRow extends DataClass implements Insertable<CommitmentRow> {
     isReminderOnly,
     isEstimate,
     isUncertainMatch,
+    frequency,
   );
   @override
   bool operator ==(Object other) =>
@@ -5100,7 +5134,8 @@ class CommitmentRow extends DataClass implements Insertable<CommitmentRow> {
           other.matchedTransactionId == this.matchedTransactionId &&
           other.isReminderOnly == this.isReminderOnly &&
           other.isEstimate == this.isEstimate &&
-          other.isUncertainMatch == this.isUncertainMatch);
+          other.isUncertainMatch == this.isUncertainMatch &&
+          other.frequency == this.frequency);
 }
 
 class CommitmentsCompanion extends UpdateCompanion<CommitmentRow> {
@@ -5116,6 +5151,7 @@ class CommitmentsCompanion extends UpdateCompanion<CommitmentRow> {
   final Value<bool> isReminderOnly;
   final Value<bool> isEstimate;
   final Value<bool> isUncertainMatch;
+  final Value<String> frequency;
   final Value<int> rowid;
   const CommitmentsCompanion({
     this.id = const Value.absent(),
@@ -5130,6 +5166,7 @@ class CommitmentsCompanion extends UpdateCompanion<CommitmentRow> {
     this.isReminderOnly = const Value.absent(),
     this.isEstimate = const Value.absent(),
     this.isUncertainMatch = const Value.absent(),
+    this.frequency = const Value.absent(),
     this.rowid = const Value.absent(),
   });
   CommitmentsCompanion.insert({
@@ -5145,6 +5182,7 @@ class CommitmentsCompanion extends UpdateCompanion<CommitmentRow> {
     this.isReminderOnly = const Value.absent(),
     this.isEstimate = const Value.absent(),
     this.isUncertainMatch = const Value.absent(),
+    this.frequency = const Value.absent(),
     this.rowid = const Value.absent(),
   }) : id = Value(id),
        title = Value(title),
@@ -5164,6 +5202,7 @@ class CommitmentsCompanion extends UpdateCompanion<CommitmentRow> {
     Expression<bool>? isReminderOnly,
     Expression<bool>? isEstimate,
     Expression<bool>? isUncertainMatch,
+    Expression<String>? frequency,
     Expression<int>? rowid,
   }) {
     return RawValuesInsertable({
@@ -5180,6 +5219,7 @@ class CommitmentsCompanion extends UpdateCompanion<CommitmentRow> {
       if (isReminderOnly != null) 'is_reminder_only': isReminderOnly,
       if (isEstimate != null) 'is_estimate': isEstimate,
       if (isUncertainMatch != null) 'is_uncertain_match': isUncertainMatch,
+      if (frequency != null) 'frequency': frequency,
       if (rowid != null) 'rowid': rowid,
     });
   }
@@ -5197,6 +5237,7 @@ class CommitmentsCompanion extends UpdateCompanion<CommitmentRow> {
     Value<bool>? isReminderOnly,
     Value<bool>? isEstimate,
     Value<bool>? isUncertainMatch,
+    Value<String>? frequency,
     Value<int>? rowid,
   }) {
     return CommitmentsCompanion(
@@ -5212,6 +5253,7 @@ class CommitmentsCompanion extends UpdateCompanion<CommitmentRow> {
       isReminderOnly: isReminderOnly ?? this.isReminderOnly,
       isEstimate: isEstimate ?? this.isEstimate,
       isUncertainMatch: isUncertainMatch ?? this.isUncertainMatch,
+      frequency: frequency ?? this.frequency,
       rowid: rowid ?? this.rowid,
     );
   }
@@ -5257,6 +5299,9 @@ class CommitmentsCompanion extends UpdateCompanion<CommitmentRow> {
     if (isUncertainMatch.present) {
       map['is_uncertain_match'] = Variable<bool>(isUncertainMatch.value);
     }
+    if (frequency.present) {
+      map['frequency'] = Variable<String>(frequency.value);
+    }
     if (rowid.present) {
       map['rowid'] = Variable<int>(rowid.value);
     }
@@ -5278,6 +5323,7 @@ class CommitmentsCompanion extends UpdateCompanion<CommitmentRow> {
           ..write('isReminderOnly: $isReminderOnly, ')
           ..write('isEstimate: $isEstimate, ')
           ..write('isUncertainMatch: $isUncertainMatch, ')
+          ..write('frequency: $frequency, ')
           ..write('rowid: $rowid')
           ..write(')'))
         .toString();
@@ -10480,6 +10526,7 @@ typedef $$CommitmentsTableCreateCompanionBuilder =
       Value<bool> isReminderOnly,
       Value<bool> isEstimate,
       Value<bool> isUncertainMatch,
+      Value<String> frequency,
       Value<int> rowid,
     });
 typedef $$CommitmentsTableUpdateCompanionBuilder =
@@ -10496,6 +10543,7 @@ typedef $$CommitmentsTableUpdateCompanionBuilder =
       Value<bool> isReminderOnly,
       Value<bool> isEstimate,
       Value<bool> isUncertainMatch,
+      Value<String> frequency,
       Value<int> rowid,
     });
 
@@ -10565,6 +10613,11 @@ class $$CommitmentsTableFilterComposer
 
   ColumnFilters<bool> get isUncertainMatch => $composableBuilder(
     column: $table.isUncertainMatch,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get frequency => $composableBuilder(
+    column: $table.frequency,
     builder: (column) => ColumnFilters(column),
   );
 }
@@ -10637,6 +10690,11 @@ class $$CommitmentsTableOrderingComposer
     column: $table.isUncertainMatch,
     builder: (column) => ColumnOrderings(column),
   );
+
+  ColumnOrderings<String> get frequency => $composableBuilder(
+    column: $table.frequency,
+    builder: (column) => ColumnOrderings(column),
+  );
 }
 
 class $$CommitmentsTableAnnotationComposer
@@ -10697,6 +10755,9 @@ class $$CommitmentsTableAnnotationComposer
     column: $table.isUncertainMatch,
     builder: (column) => column,
   );
+
+  GeneratedColumn<String> get frequency =>
+      $composableBuilder(column: $table.frequency, builder: (column) => column);
 }
 
 class $$CommitmentsTableTableManager
@@ -10748,6 +10809,7 @@ class $$CommitmentsTableTableManager
                 Value<bool> isReminderOnly = const Value.absent(),
                 Value<bool> isEstimate = const Value.absent(),
                 Value<bool> isUncertainMatch = const Value.absent(),
+                Value<String> frequency = const Value.absent(),
                 Value<int> rowid = const Value.absent(),
               }) => CommitmentsCompanion(
                 id: id,
@@ -10762,6 +10824,7 @@ class $$CommitmentsTableTableManager
                 isReminderOnly: isReminderOnly,
                 isEstimate: isEstimate,
                 isUncertainMatch: isUncertainMatch,
+                frequency: frequency,
                 rowid: rowid,
               ),
           createCompanionCallback:
@@ -10778,6 +10841,7 @@ class $$CommitmentsTableTableManager
                 Value<bool> isReminderOnly = const Value.absent(),
                 Value<bool> isEstimate = const Value.absent(),
                 Value<bool> isUncertainMatch = const Value.absent(),
+                Value<String> frequency = const Value.absent(),
                 Value<int> rowid = const Value.absent(),
               }) => CommitmentsCompanion.insert(
                 id: id,
@@ -10792,6 +10856,7 @@ class $$CommitmentsTableTableManager
                 isReminderOnly: isReminderOnly,
                 isEstimate: isEstimate,
                 isUncertainMatch: isUncertainMatch,
+                frequency: frequency,
                 rowid: rowid,
               ),
           withReferenceMapper: (p0) => p0

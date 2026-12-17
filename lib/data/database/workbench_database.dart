@@ -10,6 +10,7 @@ import 'package:timezone/timezone.dart' as tz;
 import '../../core/time_utils.dart';
 import '../../domain/engines/spending_ledger.dart';
 import '../../domain/models/financial_models.dart';
+import '../../domain/parsers/sms_transaction_parser.dart';
 
 part 'workbench_database.g.dart';
 
@@ -154,6 +155,7 @@ class Commitments extends Table {
   BoolColumn get isReminderOnly => boolean().withDefault(const Constant(false))();
   BoolColumn get isEstimate => boolean().withDefault(const Constant(false))();
   BoolColumn get isUncertainMatch => boolean().withDefault(const Constant(false))();
+  TextColumn get frequency => text().withDefault(const Constant('ONCE'))();
 
   @override
   Set<Column> get primaryKey => {id};
@@ -272,7 +274,7 @@ class WorkbenchDatabase extends _$WorkbenchDatabase {
       : super(executor ?? _openAppPrivateDatabase());
 
   @override
-  int get schemaVersion => 14;
+  int get schemaVersion => 18;
 
   @override
   MigrationStrategy get migration => MigrationStrategy(
@@ -341,6 +343,29 @@ class WorkbenchDatabase extends _$WorkbenchDatabase {
               await m.createTable(table);
             }
           }
+          if (from < 15) {
+            // Only correct future postings backed by an archived SMS.
+            for (final (table, timestamp, source) in const [
+              ('transactions', 'effective_at', 'source_record_id'),
+              ('balance_observations', 'observed_at', 'source_id'),
+            ]) {
+              await customStatement('''
+                UPDATE $table SET $timestamp = sms.received_at
+                FROM source_archives AS sms
+                WHERE sms.id = $table.$source AND sms.source_type = 'sms'
+                  AND $table.$timestamp > sms.received_at
+              ''');
+            }
+          }
+          if (from < 17 && to >= 17) {
+            await _repairHdfcCards();
+          }
+          if (from < 16 && to >= 16) {
+            await _replayHdfcReports();
+          }
+          if (from < 18) {
+            await _ensureColumn(m, commitments, commitments.frequency);
+          }
           await customStatement(
             'CREATE INDEX IF NOT EXISTS idx_txn_effective_at ON transactions (effective_at)',
           );
@@ -355,6 +380,109 @@ class WorkbenchDatabase extends _$WorkbenchDatabase {
           );
         },
       );
+
+  Future<void> _repairHdfcCards() async {
+    final cards = [
+      for (final a in await select(accounts).get())
+        if (a.kind == AccountKind.creditCard.storageKey &&
+            a.institution.toUpperCase().contains('HDFC') && a.last4 != '0000')
+          AccountRecord(id: a.id, name: a.name, institution: a.institution,
+              last4: a.last4, kind: AccountKind.creditCard,
+              statementCloseDay: a.statementCloseDay),
+    ];
+    if (cards.isEmpty) return;
+    final messages = await (select(sourceArchives)..where((s) =>
+        s.sourceType.equals('sms') & s.isDeleted.equals(false) &
+        s.body.like('%HDFC%card%'))).get();
+    final existing = {for (final row in await select(transactions).get())
+      if (row.sourceRecordId != null) row.sourceRecordId!: row};
+    await batch((batch) {
+      for (final sms in messages) {
+        final row = existing[sms.id];
+        if (row == null || !sms.id.startsWith('arch_')) continue;
+        final body = sms.body.toLowerCase();
+        final parsed = SmsTransactionParser.parseSms(
+          id: sms.id.substring(5), sender: sms.sender, body: sms.body,
+          receivedAt: sms.receivedAt.toUtc(), knownAccounts: cards,
+        );
+        final bill = parsed.discoveredStatement;
+        final offer = bill != null && bill.isEmiOffer &&
+            body.contains('can be paid in parts') &&
+            cards.any((c) => c.id == bill.cardAccountId);
+        if (offer) {
+          batch.insert(cardStatements, CardStatementsCompanion(
+            id: Value(bill.id), cardAccountId: Value(bill.cardAccountId),
+            cycleStart: Value(bill.cycleStart), cycleClose: Value(bill.cycleClose),
+            dueDate: Value(bill.dueDate), statementBalancePaise: Value(bill.statementBalancePaise),
+            minimumDuePaise: Value(bill.minimumDuePaise), isEmiOffer: const Value(true),
+          ), mode: InsertMode.insertOrIgnore);
+        }
+        if (offer || (body.contains('request for cashback') &&
+            body.contains('under process'))) {
+          if (!row.hasExplicitUserChoice) {
+            batch.update(transactions, TransactionsCompanion(
+              flow: Value(FlowType.excluded.storageKey),
+              category: const Value('SMS notice'),
+              effectivePersonalPaise: const Value(0),
+            ), where: (t) => t.id.equals(row.id));
+          }
+          continue;
+        }
+        final txn = parsed.transaction;
+        if (txn == null || !cards.any((c) => c.id == txn.accountId) ||
+            (txn.flow != FlowType.repayment && !body.contains('spent')) ||
+            (row.hasExplicitUserChoice && row.flow != txn.flow.storageKey)) {
+          continue;
+        }
+        // Fix SMS attribution without replacing labels, shares, notes or links.
+        batch.update(transactions, TransactionsCompanion(
+          accountId: Value(txn.accountId),
+          effectiveAt: Value(txn.effectiveAt),
+          paymentMethod: Value(txn.paymentMethod.storageKey),
+          flow: Value(txn.flow.storageKey),
+          category: txn.flow == FlowType.repayment && !row.hasExplicitUserChoice
+              ? Value(txn.category) : const Value.absent(),
+        ), where: (t) => t.id.equals(row.id));
+      }
+    });
+  }
+
+  // Restore only SMS observations. Never replay ledger edits or add payments.
+  Future<void> _replayHdfcReports() async {
+    final reports = await (select(sourceArchives)
+          ..where((s) => s.sourceType.equals('sms') & s.isDeleted.equals(false) &
+              s.body.like('%available%bal%HDFC%as%on%'))
+          ..orderBy([(s) => OrderingTerm.asc(s.receivedAt)]))
+        .get();
+    if (reports.isEmpty) return;
+    final banks = [
+      for (final a in await select(accounts).get())
+        if (a.kind == AccountKind.bank.storageKey &&
+            a.institution.toUpperCase().contains('HDFC'))
+          AccountRecord(id: a.id, name: a.name, institution: a.institution,
+              last4: a.last4, kind: AccountKind.bank),
+    ];
+    await batch((batch) {
+      for (final sms in reports) {
+        if (!sms.id.startsWith('arch_')) continue;
+        final obs = SmsTransactionParser.parseSms(
+          id: sms.id.substring(5),
+          sender: sms.sender,
+          body: sms.body,
+          receivedAt: sms.receivedAt.toUtc(),
+          knownAccounts: banks,
+        ).balanceObservation;
+        if (obs == null || !banks.any((a) => a.id == obs.accountId)) continue;
+        batch.insert(balanceObservations, BalanceObservationsCompanion(
+          id: Value(obs.id),
+          sourceId: Value(sms.id),
+          accountId: Value(obs.accountId),
+          observedAt: Value(obs.observedAt),
+          balancePaise: Value(obs.balancePaise),
+        ), mode: InsertMode.insertOrIgnore);
+      }
+    });
+  }
 
   Future<void> _ensureColumn(
     Migrator m,
@@ -425,7 +553,8 @@ class WorkbenchDatabase extends _$WorkbenchDatabase {
   }) async {
     final query = select(transactions)
       ..where((t) {
-        Expression<bool> predicate = const Constant(true);
+        Expression<bool> predicate = (t.flow.equals(FlowType.excluded.storageKey) &
+            t.category.equals('SMS notice')).not();
         if (startInclusive != null) {
           predicate = predicate &
               t.effectiveAt.isBiggerOrEqualValue(startInclusive.toUtc());
@@ -460,6 +589,112 @@ class WorkbenchDatabase extends _$WorkbenchDatabase {
 
     final rows = await query.get();
     return rows.map(transactionFromRow).toList(growable: false);
+  }
+
+  /// Focused SQL-filtered credit-card & card-funded UPI activity query (Rule 11 compliant).
+  Future<List<FinancialTransaction>> queryCreditCardActivity({
+    required List<String> visibleCardIds,
+    String? cardAccountId,
+    DateTime? startInclusive,
+    DateTime? endExclusive,
+    String? searchQuery,
+    FlowType? flow,
+    int limit = 50,
+    int offset = 0,
+  }) async {
+    if (visibleCardIds.isEmpty) return const [];
+    final query = select(transactions)
+      ..where((t) {
+        Expression<bool> predicate = _creditCardPredicate(
+          t,
+          visibleCardIds: visibleCardIds,
+          cardAccountId: cardAccountId,
+          startInclusive: startInclusive,
+          endExclusive: endExclusive,
+          searchQuery: searchQuery,
+          flow: flow,
+        );
+        return predicate;
+      })
+      ..orderBy([
+        (t) => OrderingTerm.desc(t.effectiveAt),
+        (t) => OrderingTerm.asc(t.fingerprint),
+      ])
+      ..limit(limit, offset: offset);
+
+    final rows = await query.get();
+    return rows.map(transactionFromRow).toList(growable: false);
+  }
+
+  /// SQL aggregation for total personal CC spending matching active filters.
+  Future<int> queryCreditCardActivitySpendPaise({
+    required List<String> visibleCardIds,
+    String? cardAccountId,
+    DateTime? startInclusive,
+    DateTime? endExclusive,
+    String? searchQuery,
+  }) async {
+    if (visibleCardIds.isEmpty) return 0;
+    final sumExp = transactions.effectivePersonalPaise.sum();
+    final query = selectOnly(transactions)
+      ..addColumns([sumExp])
+      ..where(
+        _creditCardPredicate(
+              transactions,
+              visibleCardIds: visibleCardIds,
+              cardAccountId: cardAccountId,
+              startInclusive: startInclusive,
+              endExclusive: endExclusive,
+              searchQuery: searchQuery,
+              flow: FlowType.spend,
+            ) &
+            transactions.isDuplicate.equals(false) &
+            transactions.transferHoldActive.equals(false),
+      );
+    final row = await query.getSingle();
+    return row.read(sumExp) ?? 0;
+  }
+
+  Expression<bool> _creditCardPredicate(
+    $TransactionsTable t, {
+    required List<String> visibleCardIds,
+    String? cardAccountId,
+    DateTime? startInclusive,
+    DateTime? endExclusive,
+    String? searchQuery,
+    FlowType? flow,
+  }) {
+    Expression<bool> scope = cardAccountId != null && cardAccountId.isNotEmpty
+        ? (t.accountId.equals(cardAccountId) |
+            t.linkedAccountId.equals(cardAccountId))
+        : (t.accountId.isIn(visibleCardIds) |
+            t.linkedAccountId.isIn(visibleCardIds) |
+            (t.isCardFundedUpi.equals(true) & t.linkedAccountId.isNull()));
+
+    Expression<bool> predicate = scope &
+        (t.flow.equals(FlowType.excluded.storageKey) &
+                t.category.equals('SMS notice'))
+            .not();
+
+    if (startInclusive != null) {
+      predicate =
+          predicate & t.effectiveAt.isBiggerOrEqualValue(startInclusive.toUtc());
+    }
+    if (endExclusive != null) {
+      predicate =
+          predicate & t.effectiveAt.isSmallerThanValue(endExclusive.toUtc());
+    }
+    if (flow != null) {
+      predicate = predicate & t.flow.equals(flow.storageKey);
+    }
+    if (searchQuery != null && searchQuery.trim().isNotEmpty) {
+      final pattern = '%${searchQuery.trim()}%';
+      predicate = predicate &
+          (t.payee.like(pattern) |
+              t.note.like(pattern) |
+              t.category.like(pattern));
+    }
+    return predicate;
   }
 
   /// Counts non-explicit transactions matching a payee pattern in SQL.

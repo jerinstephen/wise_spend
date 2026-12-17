@@ -1,7 +1,12 @@
+import 'dart:convert';
+import 'package:clock/clock.dart';
+import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:timezone/timezone.dart' as tz;
 
 import 'package:wise_spend/core/time_utils.dart';
+import 'package:wise_spend/data/database/workbench_database.dart';
+import 'package:wise_spend/data/repositories/workbench_store.dart';
 import 'package:wise_spend/domain/engines/bank_balances.dart';
 import 'package:wise_spend/domain/engines/card_billing_summary.dart';
 import 'package:wise_spend/domain/engines/commitment_engine.dart';
@@ -747,6 +752,153 @@ void main() {
       expect(maskedJson['isMasked'], isTrue);
       expect(maskedJson['totalOutstandingDisplay'], '••••');
       expect(maskedJson['remainingDisplay'], 'Amounts Hidden In Widgets');
+    });
+
+    test('Left For Month subtracts EMIs + Loans + One-Time + CC Outstanding without leaking Salary, and Monthly EMIs roll to next month', () async {
+      final db = WorkbenchDatabase(NativeDatabase.memory());
+      addTearDown(db.close);
+      final fixedClock = Clock.fixed(DateTime.utc(2026, 12, 16, 10, 0));
+      final store = WorkbenchStore(db: db, activeClock: fixedClock);
+
+      await store.setPreference('monthlySalaryPaise', '12000000'); // ₹1,20,000 private
+      await store.addOrUpdateAccount(
+        const AccountRecord(
+          id: 'cc_vis',
+          name: 'HDFC Regalia',
+          institution: 'HDFC',
+          last4: '4321',
+          kind: AccountKind.creditCard,
+          statementCloseDay: 19,
+        ),
+      );
+      await store.addOrUpdateAccount(
+        const AccountRecord(
+          id: 'cc_hid',
+          name: 'Hidden Card',
+          institution: 'SBI',
+          last4: '9999',
+          kind: AccountKind.creditCard,
+          isIncluded: false,
+        ),
+      );
+
+      // Visible CC spend ₹12,000 + hidden CC spend ₹5,000 + EMI bank debit ₹15,000
+      await store.addManualTransaction(
+        FinancialTransaction(
+          id: 'tx_cc1',
+          fingerprint: 'tx_cc1',
+          accountId: 'cc_vis',
+          flow: FlowType.spend,
+          amountPaise: 1200000,
+          isDebit: true,
+          paymentMethod: PaymentMethod.creditCard,
+          category: 'Shopping',
+          payee: 'Apple Store',
+          effectiveAt: DateTime.utc(2026, 12, 15, 10, 0),
+        ),
+      );
+      await store.addManualTransaction(
+        FinancialTransaction(
+          id: 'tx_cc_hid',
+          fingerprint: 'tx_cc_hid',
+          accountId: 'cc_hid',
+          flow: FlowType.spend,
+          amountPaise: 500000,
+          isDebit: true,
+          paymentMethod: PaymentMethod.creditCard,
+          category: 'Food',
+          payee: 'Secret Hidden',
+          effectiveAt: DateTime.utc(2026, 12, 15, 11, 0),
+        ),
+      );
+      await store.addManualTransaction(
+        FinancialTransaction(
+          id: 'tx_emi_paid',
+          fingerprint: 'tx_emi_paid',
+          accountId: 'b_hdfc',
+          flow: FlowType.spend,
+          amountPaise: 1500000,
+          isDebit: true,
+          paymentMethod: PaymentMethod.netBanking,
+          category: 'Loan & EMI',
+          payee: 'Personal Loan Debit',
+          effectiveAt: DateTime.utc(2026, 12, 16, 9, 0),
+        ),
+      );
+
+      final personalLoan = CommitmentItem(
+        id: 'comm_pl',
+        title: 'Personal Loan EMI',
+        amountPaise: 1500000, // ₹15,000
+        dueAt: DateTime.utc(2026, 12, 10, 12, 0),
+        category: 'Loan & EMI',
+        frequency: CommitmentFrequency.monthly,
+      );
+      final carLoan = CommitmentItem(
+        id: 'comm_car',
+        title: 'Car Loan EMI',
+        amountPaise: 1800000, // ₹18,000
+        dueAt: DateTime.utc(2026, 12, 20, 12, 0),
+        category: 'Loan & EMI',
+        frequency: CommitmentFrequency.monthly,
+      );
+      final vendorOnce = CommitmentItem(
+        id: 'comm_vendor',
+        title: 'Vendor Inventory',
+        amountPaise: 1400000, // ₹14,000
+        dueAt: DateTime.utc(2026, 12, 18, 12, 0),
+        category: 'Vendor & Inventory',
+        frequency: CommitmentFrequency.once,
+      );
+
+      await store.saveCommitment(personalLoan);
+      await store.saveCommitment(carLoan);
+      await store.saveCommitment(vendorOnce);
+
+      final snap = await store.resolveLedger(
+        insightsYear: 2026,
+        insightsMonth: 12,
+        useIsolate: false,
+      );
+
+      // Left For Month = 1,20,000 - (15,000 + 18,000 + 14,000 + 12,000) = ₹61,000
+      expect(snap.commitmentEvaluation.leftForMonthPaise, 6100000);
+
+      final widgetPayload = WidgetStateLoader.buildPayload(
+        widgetId: 20,
+        snapshot: snap,
+        accounts: await store.getAccounts(),
+        transactions: snap.resolvedTransactions,
+        now: tz.TZDateTime(ist, 2026, 12, 16, 16, 0),
+        isMasked: false,
+        themeMode: 'dark',
+        mode: MoneyWidgetMode.leftForMonth,
+      );
+      final widgetJson = jsonEncode(widgetPayload.toNativeJson());
+      expect(widgetPayload.toNativeJson()['leftForMonthDisplay'], '₹61,000');
+      // Salary must NEVER appear anywhere in widget payload
+      expect(widgetJson.contains('120000'), isFalse);
+      expect(widgetJson.contains('1,20,000'), isFalse);
+
+      // SQL CC Activity excludes hidden card & non-CC bank txns
+      final ccTxns = await db.queryCreditCardActivity(visibleCardIds: const ['cc_vis']);
+      expect(ccTxns.map((t) => t.id).toList(), ['tx_cc1']);
+      final ccSum = await db.queryCreditCardActivitySpendPaise(
+        visibleCardIds: const ['cc_vis'],
+      );
+      expect(ccSum, 1200000);
+
+      // Matching Monthly EMI rolls cleanly to January 2027
+      await store.matchAndRollCommitment(
+        item: personalLoan,
+        transactionId: 'tx_emi_paid',
+      );
+      final allComms = await db.select(db.commitments).get();
+      expect(allComms.length, 4); // pl (matched Dec) + rolled pl (Jan) + car + vendor
+      final rolled = allComms.firstWhere((c) => c.dueAt.toUtc().month == 1);
+      expect(rolled.title, 'Personal Loan EMI');
+      expect(rolled.matchedTransactionId, isNull);
+      expect(rolled.frequency, CommitmentFrequency.monthly.storageKey);
     });
   });
 }

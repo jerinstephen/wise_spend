@@ -3,6 +3,7 @@ import 'package:go_router/go_router.dart';
 
 import '../features/accounts/accounts_screen.dart';
 import '../features/accounts/balance_history_screen.dart';
+import '../features/accounts/cc_activity_screen.dart';
 import '../features/accounts/credit_card_detail_screen.dart';
 import '../features/activity/activity_screen.dart';
 import '../features/insights/insights_screen.dart';
@@ -84,6 +85,13 @@ GoRouter createAppRouter() {
             parentNavigatorKey: rootNavigatorKey,
             builder: (context, state) => BalanceHistoryScreen(
               initialAccountId: state.uri.queryParameters['accountId'],
+            ),
+          ),
+          GoRoute(
+            path: 'cc-activity',
+            parentNavigatorKey: rootNavigatorKey,
+            builder: (context, state) => CcActivityScreen(
+              initialCardId: state.uri.queryParameters['cardId'],
             ),
           ),
           GoRoute(

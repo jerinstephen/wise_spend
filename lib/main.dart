@@ -108,6 +108,7 @@ class SmsWorkbenchApp extends ConsumerWidget {
     );
 
     return MaterialApp.router(
+      debugShowCheckedModeBanner: false,
       title: 'SMS Workbench',
       theme: lightTheme,
       darkTheme: darkTheme,

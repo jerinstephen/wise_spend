@@ -16,7 +16,8 @@ import '../../domain/models/financial_models.dart';
 enum MoneyWidgetMode {
   summary('summary'),
   cardSummary('card_summary'),
-  cardPayday('card_payday');
+  cardPayday('card_payday'),
+  leftForMonth('left_for_month');
 
   const MoneyWidgetMode(this.storageKey);
   final String storageKey;
@@ -67,6 +68,7 @@ class MoneyWidgetPayload {
     this.totalCardOutstandingPaise = 0,
     this.billsRemainingPaise = 0,
     this.earliestDueDateLabel,
+    this.leftForMonthPaise,
     this.isEmptyCardState = false,
     this.isPinLocked = false,
   });
@@ -96,6 +98,7 @@ class MoneyWidgetPayload {
   final int totalCardOutstandingPaise;
   final int billsRemainingPaise;
   final String? earliestDueDateLabel;
+  final int? leftForMonthPaise;
   final bool isEmptyCardState;
   final bool isPinLocked;
 
@@ -122,6 +125,7 @@ class MoneyWidgetPayload {
         'totalOutstandingDisplay': '••••',
         'billsRemainingDisplay': '••••',
         'earliestDueDateLabel': '••',
+        'leftForMonthDisplay': '••••',
         'lowBalanceAlert': false,
         'isMasked': true,
         'isPinLocked': isPinLocked,
@@ -213,6 +217,9 @@ class MoneyWidgetPayload {
         useTrueMinusForPositive: true,
       ),
       'earliestDueDateLabel': earliestDueDateLabel ?? 'None',
+      'leftForMonthDisplay': leftForMonthPaise != null
+          ? MoneyFormat.formatPaise(leftForMonthPaise!)
+          : 'Set Salary In Plan',
       'lowBalanceAlert': lowBalanceAlert,
       'isMasked': false,
       'isPinLocked': false,
@@ -298,6 +305,7 @@ class WidgetStateLoader {
           cycleSpendSum += d.unbilledChargesPaise;
           totalOutstandingPaise += d.totalOutstandingPaise;
           billsRemainingPaise += d.statementRemainingPaise;
+          if (d.latestStatement?.isEmiOffer == true) continue;
           final due = d.latestStatement?.dueDate ??
               d.cycleWindow.nextCloseDate.add(const Duration(days: 18)).toUtc();
           if (earliestDue == null || due.isBefore(earliestDue)) {
@@ -366,12 +374,14 @@ class WidgetStateLoader {
         totalOutstandingPaise = detail?.totalOutstandingPaise ?? 0;
         billsRemainingPaise = detail?.statementRemainingPaise ?? 0;
         billCycleWindow = cardSnap.cycleWindow;
-        final due = detail?.latestStatement?.dueDate ??
-            cardSnap.cycleWindow.nextCloseDate
-                .add(const Duration(days: 18))
-                .toUtc();
-        final localDue = WorkbenchTime.toLocal(due, now.location);
-        earliestDueDateLabel = '${localDue.day}/${localDue.month}';
+        if (detail?.latestStatement?.isEmiOffer != true) {
+          final due = detail?.latestStatement?.dueDate ??
+              cardSnap.cycleWindow.nextCloseDate
+                  .add(const Duration(days: 18))
+                  .toUtc();
+          final localDue = WorkbenchTime.toLocal(due, now.location);
+          earliestDueDateLabel = '${localDue.day}/${localDue.month}';
+        }
       }
     } else if (selectedCard != null) {
       hasSelectedCard = true;
@@ -511,6 +521,7 @@ class WidgetStateLoader {
       totalCardOutstandingPaise: totalOutstandingPaise,
       billsRemainingPaise: billsRemainingPaise,
       earliestDueDateLabel: earliestDueDateLabel,
+      leftForMonthPaise: snapshot.commitmentEvaluation.leftForMonthPaise,
       isEmptyCardState: isEmptyCardState,
       isPinLocked: isPinLocked ?? isMasked,
     );

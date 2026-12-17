@@ -89,10 +89,13 @@ class CardBillingSummary {
         .toList()
       ..sort((a, b) => b.cycleClose.compareTo(a.cycleClose));
 
-    // Use EMI split-pay offers only if no normal statement exists.
-    final latestStatement = normalStatements.isNotEmpty
-        ? normalStatements.first
-        : (emiStatements.isNotEmpty ? emiStatements.first : null);
+    // A quoted bill is provisional. Prefer an actual statement for its cycle.
+    final normal = normalStatements.firstOrNull;
+    final offer = emiStatements.firstOrNull;
+    final latestStatement = normal == null ||
+            (offer != null &&
+                offer.cycleClose.difference(normal.cycleClose).inDays >= 27)
+        ? offer : normal;
 
     final cardSnapshot = CardAccounts.evaluateCards(
       accounts: [card],
@@ -201,9 +204,10 @@ class CardBillingSummary {
     int? effectiveLimitPaise = card.creditLimitPaise;
     if (effectiveLimitPaise == null &&
         latestAvailObs?.availableCreditPaise != null &&
-        latestOutstandingObs?.reportedOutstandingPaise != null) {
-      effectiveLimitPaise = latestAvailObs!.availableCreditPaise! +
-          latestOutstandingObs!.reportedOutstandingPaise!;
+        latestOutstandingObs?.reportedOutstandingPaise != null &&
+        latestAvailObs!.observedAt.isAtSameMomentAs(latestOutstandingObs!.observedAt)) {
+      effectiveLimitPaise = latestAvailObs.availableCreditPaise! +
+          latestOutstandingObs.reportedOutstandingPaise!;
     }
 
     int netDebtDeltaAfter(DateTime baselineUtc) {
@@ -219,34 +223,30 @@ class CardBillingSummary {
     int? availableCreditPaise;
     late final int totalOutstandingPaise;
 
-    // 1. Limit + billing cycle close day + statement
-    if (effectiveLimitPaise != null &&
-        card.statementCloseDay > 0 &&
-        latestStatement != null) {
-      final availInCurrentCycle = latestAvailObs != null &&
-          !WorkbenchTime.toLocal(latestAvailObs.observedAt, asOf.location)
-              .isBefore(cardSnapshot.cycleWindow.cycleStart);
-      if (availInCurrentCycle) {
-        final avail = latestAvailObs.availableCreditPaise! -
-            netDebtDeltaAfter(latestAvailObs.observedAt);
-        availableCreditPaise = avail < 0 ? 0 : avail;
-      } else {
-        final startAvail =
-            effectiveLimitPaise - latestStatement.statementBalancePaise;
-        final avail =
-            startAvail - netDebtDeltaAfter(latestStatement.cycleClose);
-        availableCreditPaise = avail < 0 ? 0 : avail;
+    // Keep the raw credit balance signed until debt has been calculated.
+    final useStatement = latestStatement != null && card.statementCloseDay > 0 &&
+        (latestAvailObs == null ||
+            WorkbenchTime.toLocal(latestAvailObs.observedAt, asOf.location)
+                .isBefore(cardSnapshot.cycleWindow.cycleStart));
+    if (latestStatement != null && latestStatement.isEmiOffer &&
+        (latestOutstandingObs == null ||
+            latestOutstandingObs.observedAt.isBefore(latestStatement.cycleClose))) {
+      final debt = latestStatement.statementBalancePaise +
+          netDebtDeltaAfter(latestStatement.cycleClose);
+      totalOutstandingPaise = debt < 0 ? 0 : debt;
+      if (effectiveLimitPaise != null) {
+        final remaining = effectiveLimitPaise - totalOutstandingPaise;
+        availableCreditPaise = remaining < 0 ? 0 : remaining;
       }
-      final out = effectiveLimitPaise - availableCreditPaise;
+    } else if (effectiveLimitPaise != null && (useStatement || latestAvailObs != null)) {
+      final rawAvailable = useStatement
+          ? effectiveLimitPaise - latestStatement.statementBalancePaise -
+              netDebtDeltaAfter(latestStatement.cycleClose)
+          : latestAvailObs!.availableCreditPaise! -
+              netDebtDeltaAfter(latestAvailObs.observedAt);
+      final out = effectiveLimitPaise - rawAvailable;
       totalOutstandingPaise = out < 0 ? 0 : out;
-    }
-    // 2. Limit + available credit SMS (without statement/cycle)
-    else if (effectiveLimitPaise != null && latestAvailObs != null) {
-      final avail = latestAvailObs.availableCreditPaise! -
-          netDebtDeltaAfter(latestAvailObs.observedAt);
-      availableCreditPaise = avail < 0 ? 0 : avail;
-      final out = effectiveLimitPaise - availableCreditPaise;
-      totalOutstandingPaise = out < 0 ? 0 : out;
+      availableCreditPaise = rawAvailable < 0 ? 0 : rawAvailable;
     }
     // 3. Reported outstanding SMS only
     else if (latestOutstandingObs != null) {

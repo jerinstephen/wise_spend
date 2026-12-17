@@ -197,9 +197,9 @@ void main() {
     expect(find.text('Load Sample Data'), findsNothing);
   });
 
-  testWidgets('TRANSFER-UI-01: Today and Activity render transfer suggestion cards without firstOrNull error',
+  testWidgets('TRANSFER-UI-01: Reviews are opt-in and a spending decision persists',
       (tester) async {
-    tester.view.physicalSize = const Size(1080, 2200);
+    tester.view.physicalSize = const Size(720, 1500);
     tester.view.devicePixelRatio = 2.0;
 
     addTearDown(() {
@@ -279,12 +279,29 @@ void main() {
       ),
     );
 
-    await _pumpUntilFound(tester, find.text('Needs You · 1'));
-    expect(find.textContaining('Sent To Self Transfer Out'), findsOneWidget);
-
+    await _pumpUntilFound(tester, find.text('Today'));
+    expect(find.textContaining('Possible transfers'), findsNothing);
     await tester.tap(find.text('Activity'));
-    await _pumpUntilFound(tester, find.text('Looks Like A Transfer'));
-    expect(find.text('Looks Like A Transfer'), findsOneWidget);
-    expect(find.text('Self Transfer Out'), findsWidgets);
+    await _pumpUntilFound(tester, find.text('Self Transfer Out'));
+    expect(find.text('Self Transfer Out'), findsOneWidget);
+    expect(find.textContaining('Possible transfers'), findsNothing);
+    await tester.tap(find.byTooltip('Review transactions'));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('Possible transfers'), findsOneWidget);
+    await tester.tap(find.text('Spending').last);
+    await _pumpUntilFound(tester, find.text('No transfers to review'));
+    expect(find.text('No transfers to review'), findsOneWidget);
+    await tester.tapAt(const Offset(10, 30));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Plan').last);
+    await _pumpUntilFound(tester, find.text('Monthly Limits'));
+    await tester.dragUntilVisible(
+      find.byTooltip('Increase Limit'), find.byType(ListView).last,
+      const Offset(0, -240),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('Increase Limit'));
+    await tester.pump();
+    expect(tester.takeException(), isNull);
   });
 }

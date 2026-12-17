@@ -215,6 +215,16 @@ class PreferencesNotifier extends AsyncNotifier<WorkbenchPreferences> {
     await ref.read(ledgerSnapshotProvider.notifier).refresh();
   }
 
+  Future<void> setMonthlySalaryPaise(int? paise) async {
+    await ref.read(workbenchStoreProvider).setPreference(
+          'monthlySalaryPaise',
+          (paise != null && paise > 0) ? paise.toString() : '',
+        );
+    ref.invalidateSelf();
+    await future;
+    await ref.read(ledgerSnapshotProvider.notifier).refresh();
+  }
+
   Future<void> addCustomCategory(String category) async {
     final trimmed = category.trim();
     if (trimmed.isEmpty) return;
@@ -459,7 +469,11 @@ final activityFilterProvider =
 final activityTransactionsProvider =
     FutureProvider.autoDispose<List<FinancialTransaction>>((ref) async {
   final filter = ref.watch(activityFilterProvider);
-  ref.watch(ledgerSnapshotProvider);
+  final snapshot = ref.watch(ledgerSnapshotProvider).asData?.value;
+  final duplicateIds = {
+    for (final t in snapshot?.resolvedTransactions ?? const <FinancialTransaction>[])
+      if (t.isDuplicate) t.id,
+  };
   final db = ref.watch(databaseProvider);
   final loc = WorkbenchTime.istLocation();
 
@@ -474,7 +488,7 @@ final activityTransactionsProvider =
     end = WorkbenchTime.nextMonthStart(loc, filter.year!, filter.month!).toUtc();
   }
 
-  return db.queryActivity(
+  final rows = await db.queryActivity(
     startInclusive: start,
     endExclusive: end,
     searchQuery: filter.searchQuery,
@@ -483,6 +497,7 @@ final activityTransactionsProvider =
     accountId: filter.accountId,
     limit: 50,
   );
+  return rows.where((t) => !duplicateIds.contains(t.id)).toList();
 });
 
 /// Helper to query Android SMS inbox on authorized editions (`sideload`, `playBankSms`).

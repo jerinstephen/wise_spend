@@ -80,8 +80,8 @@ class _AccountsScreenState extends ConsumerState<AccountsScreen> {
                 subtitle: masked
                     ? 'Balances Hidden — Tap Eye To Show'
                     : (snapshot.bankBalanceResult.usedManualFallback
-                        ? 'Includes Manual Balance Override'
-                        : 'Reconciled From Latest SMS Observations'),
+                          ? 'Includes Manual Balance Override'
+                          : 'Reconciled From Latest SMS Observations'),
                 trailing: TextButton(
                   onPressed: () async {
                     await ref
@@ -118,6 +118,18 @@ class _AccountsScreenState extends ConsumerState<AccountsScreen> {
                 ],
               ),
               const SizedBox(height: 6),
+              if (snapshot.hiddenBanks.isNotEmpty)
+                OutlinedButton.icon(
+                  icon: const Icon(Icons.visibility_outlined),
+                  label: Text(
+                    'Restore hidden accounts (${snapshot.hiddenBanks.length})',
+                  ),
+                  onPressed: () => _showRestoreHiddenCardsSheet(
+                    context,
+                    ref,
+                    snapshot.hiddenBanks,
+                  ),
+                ),
               if (banks.isEmpty)
                 const Card(
                   child: Padding(
@@ -135,11 +147,21 @@ class _AccountsScreenState extends ConsumerState<AccountsScreen> {
                   ),
                 ),
               const SizedBox(height: 16),
-              Text(
-                'Credit Card Center',
-                style: Theme.of(context).textTheme.titleMedium,
+              Row(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                children: [
+                  Text(
+                    'Credit Card Center',
+                    style: Theme.of(context).textTheme.titleMedium,
+                  ),
+                  TextButton.icon(
+                    onPressed: () => context.push('/accounts/cc-activity'),
+                    icon: const Icon(Icons.receipt_long_outlined, size: 18),
+                    label: const Text('CC Activity'),
+                  ),
+                ],
               ),
-              const SizedBox(height: 8),
+              const SizedBox(height: 6),
               if (cards.isEmpty)
                 const Card(
                   child: Padding(
@@ -171,7 +193,8 @@ class _AccountsScreenState extends ConsumerState<AccountsScreen> {
         loading: () => const Center(child: CircularProgressIndicator()),
         error: (_, _) => Center(
           child: FilledButton(
-            onPressed: () => ref.read(ledgerSnapshotProvider.notifier).refresh(),
+            onPressed: () =>
+                ref.read(ledgerSnapshotProvider.notifier).refresh(),
             child: const Text('Retry'),
           ),
         ),
@@ -188,6 +211,7 @@ class _AccountsScreenState extends ConsumerState<AccountsScreen> {
     final account = summary.account;
     final expanded = !masked && _expandedBankIds.contains(account.id);
     final delta = summary.changeSincePreviousReportPaise;
+    final report = summary.latestObservation;
 
     return Card(
       margin: const EdgeInsets.only(bottom: 10),
@@ -212,18 +236,34 @@ class _AccountsScreenState extends ConsumerState<AccountsScreen> {
                         summary.usedNewerManualOverride
                             ? 'Manual Balance Override Active'
                             : (summary.latestObservation != null
-                                ? '${summary.appliedMovementsCount} Later Movements Reconciled'
-                                : (summary.usedManualFallback
-                                    ? 'Manual Balance Fallback'
-                                    : 'No Balance Observation')),
+                                  ? '${summary.appliedMovementsCount} Later Movements Reconciled'
+                                  : (summary.usedManualFallback
+                                        ? 'Manual Balance Fallback'
+                                        : 'No Balance Observation')),
                         style: TextStyle(color: colors.textMuted, fontSize: 12),
                       ),
                     ],
                   ),
                 ),
-                AmountText(
-                  summary.balancePaise,
-                  style: Theme.of(context).textTheme.titleMedium,
+                PopupMenuButton<String>(
+                  tooltip: 'Account options',
+                  onSelected: (_) => _hideCard(context, ref, account),
+                  itemBuilder: (_) => const [
+                    PopupMenuItem(
+                      value: 'hide',
+                      child: Text('Hide account from bank totals'),
+                    ),
+                  ],
+                ),
+              ],
+            ),
+            Row(
+              children: [
+                Expanded(
+                  child: AmountText(
+                    summary.balancePaise,
+                    style: Theme.of(context).textTheme.titleMedium,
+                  ),
                 ),
                 IconButton(
                   tooltip: 'Update Manual Balance',
@@ -233,6 +273,12 @@ class _AccountsScreenState extends ConsumerState<AccountsScreen> {
               ],
             ),
             if (!masked) ...[
+              if (report != null)
+                Text(
+                  'Bank reported ${MoneyFormat.formatPaise(report.balancePaise)} · '
+                  '${MaterialLocalizations.of(context).formatMediumDate(WorkbenchTime.toLocal(report.observedAt, WorkbenchTime.istLocation()))}',
+                  style: TextStyle(color: colors.textMuted, fontSize: 13),
+                ),
               if (delta != null) ...[
                 const SizedBox(height: 6),
                 Text(
@@ -341,7 +387,9 @@ class _AccountsScreenState extends ConsumerState<AccountsScreen> {
                       style: Theme.of(context).textTheme.labelMedium,
                     ),
                     const SizedBox(height: 4),
-                    ...summary.matchedTransactions.take(4).map(
+                    ...summary.matchedTransactions
+                        .take(4)
+                        .map(
                           (t) => Padding(
                             padding: const EdgeInsets.symmetric(vertical: 2),
                             child: Row(
@@ -385,8 +433,9 @@ class _AccountsScreenState extends ConsumerState<AccountsScreen> {
   }) {
     final card = detail.card;
     final expanded = !masked && _expandedCardIds.contains(card.id);
-    final closeDayLabel =
-        card.statementCloseDay > 0 ? 'Close Day ${card.statementCloseDay}' : 'Default Close Day 19';
+    final closeDayLabel = card.statementCloseDay > 0
+        ? 'Close Day ${card.statementCloseDay}'
+        : 'Default Close Day 19';
     final billingPeriod =
         '${detail.cycleWindow.cycleStart.day}/${detail.cycleWindow.cycleStart.month} – ${detail.cycleWindow.nextCloseDate.day}/${detail.cycleWindow.nextCloseDate.month} · $closeDayLabel';
 
@@ -436,7 +485,10 @@ class _AccountsScreenState extends ConsumerState<AccountsScreen> {
               const SizedBox(height: 10),
               Container(
                 width: double.infinity,
-                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 12,
+                  vertical: 8,
+                ),
                 decoration: BoxDecoration(
                   color: colors.tonalPill,
                   borderRadius: BorderRadius.circular(12),
@@ -446,7 +498,10 @@ class _AccountsScreenState extends ConsumerState<AccountsScreen> {
                   children: [
                     const Text(
                       'Daily Cycle Allowance',
-                      style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600),
+                      style: TextStyle(
+                        fontSize: 12.5,
+                        fontWeight: FontWeight.w600,
+                      ),
                     ),
                     AmountText(
                       detail.dailyCycleAllowancePaise,
@@ -474,7 +529,9 @@ class _AccountsScreenState extends ConsumerState<AccountsScreen> {
                   expanded ? Icons.expand_less : Icons.expand_more,
                   size: 18,
                 ),
-                label: Text(expanded ? 'Hide Card Details' : 'Show Card Details'),
+                label: Text(
+                  expanded ? 'Hide Card Details' : 'Show Card Details',
+                ),
               ),
               if (expanded) ...[
                 const Divider(height: 14),
@@ -518,7 +575,9 @@ class _AccountsScreenState extends ConsumerState<AccountsScreen> {
                     style: TextStyle(color: colors.textMuted, fontSize: 12),
                   )
                 else
-                  ...detail.repaymentHistory.take(3).map(
+                  ...detail.repaymentHistory
+                      .take(3)
+                      .map(
                         (r) => Padding(
                           padding: const EdgeInsets.symmetric(vertical: 2),
                           child: Row(
@@ -553,7 +612,9 @@ class _AccountsScreenState extends ConsumerState<AccountsScreen> {
                     style: TextStyle(color: colors.textMuted, fontSize: 12),
                   )
                 else
-                  ...detail.cardActivity.take(4).map(
+                  ...detail.cardActivity
+                      .take(4)
+                      .map(
                         (t) => Padding(
                           padding: const EdgeInsets.symmetric(vertical: 2),
                           child: Row(
@@ -648,20 +709,26 @@ class _AccountsScreenState extends ConsumerState<AccountsScreen> {
     await showModalBottomSheet<void>(
       context: context,
       builder: (ctx) => SafeArea(
-        child: Padding(
+        child: SingleChildScrollView(
           padding: const EdgeInsets.all(16),
           child: Column(
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               Text(
-                'Restore Hidden Cards',
+                hiddenCards.first.kind == AccountKind.bank
+                    ? 'Restore hidden accounts'
+                    : 'Restore Hidden Cards',
                 style: Theme.of(ctx).textTheme.titleMedium,
               ),
               const SizedBox(height: 8),
               ...hiddenCards.map(
                 (card) => ListTile(
-                  leading: const Icon(Icons.credit_card_outlined),
+                  leading: Icon(
+                    card.kind == AccountKind.bank
+                        ? Icons.account_balance_outlined
+                        : Icons.credit_card_outlined,
+                  ),
                   title: Text('${card.name} · ••${card.last4}'),
                   subtitle: Text(card.institution),
                   trailing: FilledButton(
@@ -669,9 +736,7 @@ class _AccountsScreenState extends ConsumerState<AccountsScreen> {
                       await ref
                           .read(workbenchStoreProvider)
                           .setAccountIncluded(card.id, true);
-                      await ref
-                          .read(ledgerSnapshotProvider.notifier)
-                          .refresh();
+                      await ref.read(ledgerSnapshotProvider.notifier).refresh();
                       if (ctx.mounted) Navigator.pop(ctx);
                       if (context.mounted) {
                         WorkbenchFeedback.show(
@@ -724,8 +789,9 @@ class _AccountsScreenState extends ConsumerState<AccountsScreen> {
               const SizedBox(height: 12),
               TextField(
                 controller: limitCtrl,
-                keyboardType:
-                    const TextInputType.numberWithOptions(decimal: true),
+                keyboardType: const TextInputType.numberWithOptions(
+                  decimal: true,
+                ),
                 decoration: const InputDecoration(
                   labelText: 'Credit Limit (₹, Optional)',
                   border: OutlineInputBorder(),
@@ -746,12 +812,13 @@ class _AccountsScreenState extends ConsumerState<AccountsScreen> {
         ),
       );
       if (ok != true || !context.mounted) return;
-      final closeDay =
-          (int.tryParse(closeCtrl.text.trim()) ?? 19).clamp(1, 31);
+      final closeDay = (int.tryParse(closeCtrl.text.trim()) ?? 19).clamp(1, 31);
       final limitPaise = limitCtrl.text.trim().isNotEmpty
           ? MoneyFormat.parseRupeesToPaise(limitCtrl.text)
           : null;
-      await ref.read(workbenchStoreProvider).addOrUpdateAccount(
+      await ref
+          .read(workbenchStoreProvider)
+          .addOrUpdateAccount(
             card.copyWith(
               statementCloseDay: closeDay,
               creditLimitPaise: limitPaise,
@@ -831,8 +898,9 @@ class _AccountsScreenState extends ConsumerState<AccountsScreen> {
                   ),
                   TextField(
                     controller: limitOrBalCtrl,
-                    keyboardType:
-                        const TextInputType.numberWithOptions(decimal: true),
+                    keyboardType: const TextInputType.numberWithOptions(
+                      decimal: true,
+                    ),
                     decoration: InputDecoration(
                       labelText: kind == AccountKind.creditCard
                           ? 'Credit Limit (₹, Optional)'
@@ -872,21 +940,23 @@ class _AccountsScreenState extends ConsumerState<AccountsScreen> {
           ? MoneyFormat.parseRupeesToPaise(limitOrBalCtrl.text)
           : null;
       final now = ref.read(clockProvider).now().toUtc();
-      await ref.read(workbenchStoreProvider).addOrUpdateAccount(
+      await ref
+          .read(workbenchStoreProvider)
+          .addOrUpdateAccount(
             AccountRecord(
               id: 'acct_${now.microsecondsSinceEpoch}',
               name: name,
               institution: inst,
               last4: last4,
               kind: kind,
-              manualBalancePaise:
-                  kind == AccountKind.bank ? amountPaise : null,
+              manualBalancePaise: kind == AccountKind.bank ? amountPaise : null,
               manualBalanceUpdatedAt:
                   (kind == AccountKind.bank && amountPaise != null)
-                      ? now
-                      : null,
-              creditLimitPaise:
-                  kind == AccountKind.creditCard ? amountPaise : null,
+                  ? now
+                  : null,
+              creditLimitPaise: kind == AccountKind.creditCard
+                  ? amountPaise
+                  : null,
             ),
           );
       await ref.read(ledgerSnapshotProvider.notifier).refresh();
@@ -918,8 +988,7 @@ class _AccountsScreenState extends ConsumerState<AccountsScreen> {
           title: Text('Update ${account.name} Balance'),
           content: TextField(
             controller: balCtrl,
-            keyboardType:
-                const TextInputType.numberWithOptions(decimal: true),
+            keyboardType: const TextInputType.numberWithOptions(decimal: true),
             decoration: const InputDecoration(
               labelText: 'Manual Balance Override (₹)',
               border: OutlineInputBorder(),

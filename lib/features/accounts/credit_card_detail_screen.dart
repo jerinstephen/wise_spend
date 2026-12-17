@@ -22,14 +22,10 @@ class CreditCardDetailScreen extends ConsumerWidget {
         title: const Text('Credit Card Details'),
         actions: [
           IconButton(
-            tooltip: 'Card Activity',
+            tooltip: 'CC Activity',
             icon: const Icon(Icons.receipt_long_outlined),
-            onPressed: () {
-              ref.read(activityFilterProvider.notifier).update(
-                    ActivityFilter(accountId: cardId),
-                  );
-              context.go('/activity');
-            },
+            onPressed: () =>
+                context.push('/accounts/cc-activity?cardId=$cardId'),
           ),
         ],
       ),
@@ -105,7 +101,9 @@ class CreditCardDetailScreen extends ConsumerWidget {
               ),
               const SizedBox(height: 12),
               SummaryMetricCard(
-                title: 'Total Card Outstanding',
+                title: detail.latestStatement?.isEmiOffer == true
+                    ? 'Estimated outstanding · SMS bill quote'
+                    : 'Total Card Outstanding',
                 subtitle: prefs?.amountsHidden == true
                     ? 'Limit •••• · Deductions Liability ••••'
                     : (detail.effectiveCreditLimitPaise != null

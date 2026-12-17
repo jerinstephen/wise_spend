@@ -62,16 +62,24 @@ class _PlanScreenState extends ConsumerState<PlanScreen> {
             final daysToPayday = pace?.daysToPayday ?? 1;
             final paydayDate = pace?.nextPaydayDate ?? now;
 
-            final totalAlloc = (bankCash != null && bankCash > 0) ? bankCash : 1;
-            final billsFlex = ((bills / totalAlloc) * 1000).round().clamp(0, 1000);
-            final savingsFlex =
-                ((savings / totalAlloc) * 1000).round().clamp(0, 1000);
-            final freeFlex = ((freeToSpend != null && freeToSpend > 0
-                        ? freeToSpend / totalAlloc
-                        : 0.0) *
-                    1000)
-                .round()
-                .clamp(0, 1000);
+            final totalAlloc = (bankCash != null && bankCash > 0)
+                ? bankCash
+                : 1;
+            final billsFlex = ((bills / totalAlloc) * 1000).round().clamp(
+              0,
+              1000,
+            );
+            final savingsFlex = ((savings / totalAlloc) * 1000).round().clamp(
+              0,
+              1000,
+            );
+            final freeFlex =
+                ((freeToSpend != null && freeToSpend > 0
+                            ? freeToSpend / totalAlloc
+                            : 0.0) *
+                        1000)
+                    .round()
+                    .clamp(0, 1000);
 
             final upcoming = [
               ...comm.unmatchedCommitments,
@@ -87,7 +95,7 @@ class _PlanScreenState extends ConsumerState<PlanScreen> {
             }
             final spentInSelected =
                 snapshot.categoryBreakdown[_selectedLimitCategory] ??
-                    (snapshot.categoryBreakdown['Food & Dining'] ?? 0);
+                (snapshot.categoryBreakdown['Food & Dining'] ?? 0);
 
             return ListView(
               padding: const EdgeInsets.fromLTRB(16, 12, 16, 24),
@@ -100,9 +108,7 @@ class _PlanScreenState extends ConsumerState<PlanScreen> {
                         children: [
                           Text(
                             'Plan',
-                            style: Theme.of(context)
-                                .textTheme
-                                .headlineMedium
+                            style: Theme.of(context).textTheme.headlineMedium
                                 ?.copyWith(fontWeight: FontWeight.w800),
                           ),
                           const SizedBox(height: 2),
@@ -130,7 +136,7 @@ class _PlanScreenState extends ConsumerState<PlanScreen> {
                       children: [
                         Text(
                           bankCash != null
-                              ? 'Your ${MoneyFormat.formatPaise(bankCash, masked: masked)} Until Payday'
+                              ? 'Bank balance · ${MoneyFormat.formatPaise(bankCash, masked: masked)}'
                               : 'Payday Allocation',
                           style: TextStyle(
                             color: colors.textMuted,
@@ -155,9 +161,7 @@ class _PlanScreenState extends ConsumerState<PlanScreen> {
                                 if (savingsFlex > 0)
                                   Expanded(
                                     flex: savingsFlex,
-                                    child: Container(
-                                      color: colors.pinkAccent,
-                                    ),
+                                    child: Container(color: colors.pinkAccent),
                                   ),
                                 Expanded(
                                   flex: freeFlex > 0 ? freeFlex : 1,
@@ -217,19 +221,20 @@ class _PlanScreenState extends ConsumerState<PlanScreen> {
                           ),
                         ),
                         const Divider(height: 24),
-                        Row(
-                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                        Wrap(
+                          alignment: WrapAlignment.spaceBetween,
+                          crossAxisAlignment: WrapCrossAlignment.center,
                           children: [
                             Text(
                               bankCash != null
                                   ? "That's ${MoneyFormat.formatPaise(dailyPace, masked: masked)} A Day"
-                                  : 'Bank Balance Needed For Daily Pace',
+                                  : 'Add a balance to see your daily pace',
                               style: const TextStyle(
                                 fontWeight: FontWeight.w700,
                               ),
                             ),
-                            InkWell(
-                              onTap: () => context.push('/set-pace'),
+                            TextButton(
+                              onPressed: () => context.push('/set-pace'),
                               child: Text(
                                 'Edit Plan',
                                 style: TextStyle(
@@ -244,10 +249,52 @@ class _PlanScreenState extends ConsumerState<PlanScreen> {
                     ),
                   ),
                 ),
+                const SizedBox(height: 12),
+                // What You May Have Left This Month (Salary hidden!)
+                Card(
+                  child: ListTile(
+                    leading: Icon(
+                      Icons.account_balance_wallet_outlined,
+                      color: colors.mintAccent,
+                    ),
+                    title: const Text(
+                      'What You May Have Left This Month',
+                      style: TextStyle(fontWeight: FontWeight.w700),
+                    ),
+                    subtitle: Text(
+                      comm.leftForMonthPaise != null
+                          ? 'After EMIs, Loans, Commitments & Card Liability'
+                          : 'Set Private Monthly Salary In Plan To View',
+                      style: TextStyle(color: colors.textMuted, fontSize: 12.5),
+                    ),
+                    trailing: comm.leftForMonthPaise != null
+                        ? AmountText(
+                            comm.leftForMonthPaise,
+                            debtHighlight: comm.leftForMonthPaise! < 0,
+                            style: Theme.of(context)
+                                .textTheme
+                                .titleMedium
+                                ?.copyWith(fontWeight: FontWeight.w700),
+                          )
+                        : Text(
+                            'Set Salary',
+                            style: TextStyle(
+                              color: colors.pinkAccent,
+                              fontWeight: FontWeight.w700,
+                            ),
+                          ),
+                    onTap: () => context.push(
+                      comm.leftForMonthPaise != null
+                          ? '/deductions'
+                          : '/set-pace',
+                    ),
+                  ),
+                ),
                 const SizedBox(height: 18),
                 // Coming Up (Page 6)
-                Row(
-                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                Wrap(
+                  alignment: WrapAlignment.spaceBetween,
+                  crossAxisAlignment: WrapCrossAlignment.center,
                   children: [
                     Text(
                       'Coming Up',
@@ -257,15 +304,30 @@ class _PlanScreenState extends ConsumerState<PlanScreen> {
                         fontWeight: FontWeight.w700,
                       ),
                     ),
-                    TextButton(
-                      onPressed: () => _addReminderDialog(context, ref),
-                      child: Text(
-                        '+ Add Reminder',
-                        style: TextStyle(
-                          color: colors.pinkAccent,
-                          fontWeight: FontWeight.w700,
+                    Wrap(
+                      spacing: 4,
+                      children: [
+                        TextButton(
+                          onPressed: () => context.push('/deductions'),
+                          child: Text(
+                            '+ Add Commitment',
+                            style: TextStyle(
+                              color: colors.mintAccent,
+                              fontWeight: FontWeight.w700,
+                            ),
+                          ),
                         ),
-                      ),
+                        TextButton(
+                          onPressed: () => _addReminderDialog(context, ref),
+                          child: Text(
+                            '+ Add Reminder',
+                            style: TextStyle(
+                              color: colors.pinkAccent,
+                              fontWeight: FontWeight.w700,
+                            ),
+                          ),
+                        ),
+                      ],
                     ),
                   ],
                 ),
@@ -349,16 +411,17 @@ class _PlanScreenState extends ConsumerState<PlanScreen> {
                         ),
                         const SizedBox(height: 4),
                         Text(
-                          'Start With One',
-                          style: Theme.of(context)
-                              .textTheme
-                              .titleLarge
+                          'Set a category limit',
+                          style: Theme.of(context).textTheme.titleLarge
                               ?.copyWith(fontWeight: FontWeight.w700),
                         ),
                         const SizedBox(height: 4),
                         Text(
-                          'Pick The Category You Most Want To Watch. Add More Later.',
-                          style: TextStyle(color: colors.textMuted, fontSize: 13),
+                          'Choose a category and set a monthly spending limit.',
+                          style: TextStyle(
+                            color: colors.textMuted,
+                            fontSize: 13,
+                          ),
                         ),
                         const SizedBox(height: 16),
                         Row(
@@ -379,7 +442,7 @@ class _PlanScreenState extends ConsumerState<PlanScreen> {
                                 children: [
                                   DropdownButton<String>(
                                     value: _selectedLimitCategory,
-                                    isDense: true,
+                                    isExpanded: true,
                                     underline: const SizedBox.shrink(),
                                     items: catList
                                         .map(
@@ -387,6 +450,7 @@ class _PlanScreenState extends ConsumerState<PlanScreen> {
                                             value: c,
                                             child: Text(
                                               c,
+                                              overflow: TextOverflow.ellipsis,
                                               style: const TextStyle(
                                                 fontWeight: FontWeight.w700,
                                               ),
@@ -404,7 +468,7 @@ class _PlanScreenState extends ConsumerState<PlanScreen> {
                                     },
                                   ),
                                   Text(
-                                    '${MoneyFormat.formatPaise(spentInSelected, masked: masked)} So Far This Month',
+                                    '${MoneyFormat.formatPaise(spentInSelected, masked: masked)} spent this month',
                                     style: TextStyle(
                                       color: colors.textMuted,
                                       fontSize: 12.5,
@@ -413,6 +477,12 @@ class _PlanScreenState extends ConsumerState<PlanScreen> {
                                 ],
                               ),
                             ),
+                          ],
+                        ),
+                        const SizedBox(height: 12),
+                        Row(
+                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                          children: [
                             IconButton(
                               tooltip: 'Decrease Limit',
                               style: IconButton.styleFrom(
@@ -421,21 +491,24 @@ class _PlanScreenState extends ConsumerState<PlanScreen> {
                               icon: const Icon(Icons.remove),
                               onPressed: () {
                                 setState(() {
-                                  _stepperPaise = (_stepperPaise - 50000)
-                                      .clamp(50000, 10000000);
+                                  _stepperPaise = (_stepperPaise - 50000).clamp(
+                                    50000,
+                                    10000000,
+                                  );
                                 });
                               },
                             ),
-                            Padding(
-                              padding:
-                                  const EdgeInsets.symmetric(horizontal: 10),
-                              child: Text(
-                                MoneyFormat.formatPaise(
-                                  _stepperPaise,
-                                  masked: masked,
-                                ),
-                                style: const TextStyle(
-                                  fontWeight: FontWeight.w700,
+                            Flexible(
+                              child: FittedBox(
+                                fit: BoxFit.scaleDown,
+                                child: Text(
+                                  MoneyFormat.formatPaise(
+                                    _stepperPaise,
+                                    masked: masked,
+                                  ),
+                                  style: const TextStyle(
+                                    fontWeight: FontWeight.w700,
+                                  ),
                                 ),
                               ),
                             ),
@@ -447,8 +520,10 @@ class _PlanScreenState extends ConsumerState<PlanScreen> {
                               icon: const Icon(Icons.add),
                               onPressed: () {
                                 setState(() {
-                                  _stepperPaise = (_stepperPaise + 50000)
-                                      .clamp(50000, 10000000);
+                                  _stepperPaise = (_stepperPaise + 50000).clamp(
+                                    50000,
+                                    10000000,
+                                  );
                                 });
                               },
                             ),
@@ -491,8 +566,9 @@ class _PlanScreenState extends ConsumerState<PlanScreen> {
                   const SizedBox(height: 14),
                   ...budgets.entries.map((e) {
                     final spent = snapshot.categoryBreakdown[e.key] ?? 0;
-                    final ratio =
-                        e.value > 0 ? (spent / e.value).clamp(0.0, 1.0) : 0.0;
+                    final ratio = e.value > 0
+                        ? (spent / e.value).clamp(0.0, 1.0)
+                        : 0.0;
                     return Card(
                       margin: const EdgeInsets.only(bottom: 8),
                       child: Padding(
@@ -580,8 +656,9 @@ class _PlanScreenState extends ConsumerState<PlanScreen> {
             const SizedBox(height: 12),
             TextField(
               controller: amountCtrl,
-              keyboardType:
-                  const TextInputType.numberWithOptions(decimal: true),
+              keyboardType: const TextInputType.numberWithOptions(
+                decimal: true,
+              ),
               decoration: const InputDecoration(
                 labelText: 'Expected Amount (₹)',
                 border: OutlineInputBorder(),
@@ -613,7 +690,9 @@ class _PlanScreenState extends ConsumerState<PlanScreen> {
       return;
     }
     final now = ref.read(clockProvider).now().toUtc();
-    await ref.read(workbenchStoreProvider).saveCommitment(
+    await ref
+        .read(workbenchStoreProvider)
+        .saveCommitment(
           CommitmentItem(
             id: 'rem_${now.microsecondsSinceEpoch}',
             title: title,

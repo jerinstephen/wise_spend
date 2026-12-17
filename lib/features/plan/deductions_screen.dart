@@ -37,13 +37,25 @@ class DeductionsScreen extends ConsumerWidget {
                 title: 'After Commitments',
                 subtitle: eval.isShortfall
                     ? 'Shortfall — Obligations & Card Liability Exceed Bank Balance'
-                    : 'Bank Balance Less Obligations & Card Liability (${prefs?.amountsHidden == true ? '••••' : MoneyFormat.formatPaise(eval.cardLiabilityPaise)})',
+                    : 'Bank Balance Less Obligations & Card Liability (${prefs?.amountsHidden == true ? '₹ ••••••' : MoneyFormat.formatPaise(eval.cardLiabilityPaise)})',
                 child: AmountText(
                   eval.afterCommitmentsPaise,
                   debtHighlight: eval.isShortfall,
                   style: Theme.of(context).textTheme.headlineSmall,
                 ),
               ),
+              if (eval.leftForMonthPaise != null) ...[
+                const SizedBox(height: 12),
+                SummaryMetricCard(
+                  title: 'What You May Have Left This Month',
+                  subtitle: 'After EMIs, Loans, Commitments & Card Liability',
+                  child: AmountText(
+                    eval.leftForMonthPaise,
+                    debtHighlight: eval.leftForMonthPaise! < 0,
+                    style: Theme.of(context).textTheme.headlineSmall,
+                  ),
+                ),
+              ],
               const SizedBox(height: 16),
               _sectionHeader(context, 'Included Obligations'),
               if (eval.unmatchedCommitments.isEmpty)
@@ -136,7 +148,7 @@ class DeductionsScreen extends ConsumerWidget {
       child: ListTile(
         title: Text(item.title),
         subtitle: Text(
-          '$status · Due ${due.day}/${due.month}/${due.year}${item.isEstimate ? ' · Estimate' : ''}',
+          '$status · ${item.frequency.label} · Due ${due.day}/${due.month}/${due.year}${item.isEstimate ? ' · Estimate' : ''}',
         ),
         trailing: Row(
           mainAxisSize: MainAxisSize.min,
@@ -149,20 +161,7 @@ class DeductionsScreen extends ConsumerWidget {
                 switch (action) {
                   case 'toggle':
                     await store.saveCommitment(
-                      CommitmentItem(
-                        id: item.id,
-                        title: item.title,
-                        amountPaise: item.amountPaise,
-                        dueAt: item.dueAt,
-                        category: item.category,
-                        accountId: item.accountId,
-                        cardAccountId: item.cardAccountId,
-                        isIncluded: !item.isIncluded,
-                        matchedTransactionId: item.matchedTransactionId,
-                        isReminderOnly: item.isReminderOnly,
-                        isEstimate: item.isEstimate,
-                        isUncertainMatch: item.isUncertainMatch,
-                      ),
+                      item.copyWith(isIncluded: !item.isIncluded),
                     );
                     await ref.read(ledgerSnapshotProvider.notifier).refresh();
                     if (context.mounted) {
@@ -177,18 +176,8 @@ class DeductionsScreen extends ConsumerWidget {
                     await _matchPaymentDialog(context, ref, item, txns);
                   case 'unmatch':
                     await store.saveCommitment(
-                      CommitmentItem(
-                        id: item.id,
-                        title: item.title,
-                        amountPaise: item.amountPaise,
-                        dueAt: item.dueAt,
-                        category: item.category,
-                        accountId: item.accountId,
-                        cardAccountId: item.cardAccountId,
-                        isIncluded: item.isIncluded,
-                        matchedTransactionId: null,
-                        isReminderOnly: item.isReminderOnly,
-                        isEstimate: item.isEstimate,
+                      item.copyWith(
+                        clearMatchedTransaction: true,
                         isUncertainMatch: false,
                       ),
                     );
@@ -282,25 +271,18 @@ class DeductionsScreen extends ConsumerWidget {
       ),
     );
     if (selected == null || !context.mounted) return;
-    await ref.read(workbenchStoreProvider).saveCommitment(
-          CommitmentItem(
-            id: item.id,
-            title: item.title,
-            amountPaise: item.amountPaise,
-            dueAt: item.dueAt,
-            category: item.category,
-            accountId: item.accountId,
-            cardAccountId: item.cardAccountId,
-            isIncluded: item.isIncluded,
-            matchedTransactionId: selected.id,
-            isReminderOnly: false,
-            isEstimate: item.isEstimate,
-            isUncertainMatch: false,
-          ),
+    await ref.read(workbenchStoreProvider).matchAndRollCommitment(
+          item: item,
+          transactionId: selected.id,
         );
     await ref.read(ledgerSnapshotProvider.notifier).refresh();
     if (context.mounted) {
-      WorkbenchFeedback.show(context, 'Matched Obligation To ${selected.payee}');
+      WorkbenchFeedback.show(
+        context,
+        item.frequency == CommitmentFrequency.monthly
+            ? 'Matched & Scheduled Next Month EMI'
+            : 'Matched Obligation To ${selected.payee}',
+      );
     }
   }
 
@@ -311,89 +293,171 @@ class DeductionsScreen extends ConsumerWidget {
   }) async {
     final titleCtrl = TextEditingController(text: existing?.title ?? '');
     final amountCtrl = TextEditingController(
-      text: existing != null ? (existing.amountPaise / 100).toStringAsFixed(2) : '',
+      text: existing != null ? (existing.amountPaise / 100).toStringAsFixed(0) : '',
     );
     var isEstimate = existing?.isEstimate ?? false;
+    var frequency = existing?.frequency ?? CommitmentFrequency.once;
+    var category = existing?.category ?? 'Loan & EMI';
+    var dueAt = existing?.dueAt ??
+        ref.read(clockProvider).now().toUtc().add(const Duration(days: 7));
 
-    final ok = await showDialog<bool>(
-      context: context,
-      builder: (ctx) => StatefulBuilder(
-        builder: (ctx, setState) => AlertDialog(
-          title: Text(existing == null ? 'Add Commitment' : 'Edit Commitment'),
-          content: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              TextField(
-                controller: titleCtrl,
-                decoration: const InputDecoration(
-                  labelText: 'Obligation Title',
-                  border: OutlineInputBorder(),
-                ),
+    const categories = [
+      'Loan & EMI',
+      'Bills & Utilities',
+      'Vendor & Inventory',
+      'Rent & Housing',
+      'Other Commitment',
+    ];
+    if (!categories.contains(category)) {
+      category = categories.first;
+    }
+
+    try {
+      final ok = await showDialog<bool>(
+        context: context,
+        builder: (ctx) => StatefulBuilder(
+          builder: (ctx, setState) => AlertDialog(
+            title: Text(existing == null ? 'Add Commitment' : 'Edit Commitment'),
+            content: SingleChildScrollView(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  TextField(
+                    controller: titleCtrl,
+                    decoration: const InputDecoration(
+                      labelText: 'Obligation Title (E.g. Car Loan EMI, Vendor)',
+                      border: OutlineInputBorder(),
+                    ),
+                  ),
+                  const SizedBox(height: 12),
+                  TextField(
+                    controller: amountCtrl,
+                    keyboardType:
+                        const TextInputType.numberWithOptions(decimal: true),
+                    decoration: const InputDecoration(
+                      labelText: 'Amount (₹)',
+                      border: OutlineInputBorder(),
+                    ),
+                  ),
+                  const SizedBox(height: 12),
+                  const Text(
+                    'Frequency',
+                    style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600),
+                  ),
+                  const SizedBox(height: 6),
+                  Wrap(
+                    spacing: 8,
+                    children: CommitmentFrequency.values.map((f) {
+                      return ChoiceChip(
+                        label: Text(f.label),
+                        selected: frequency == f,
+                        onSelected: (_) => setState(() => frequency = f),
+                      );
+                    }).toList(growable: false),
+                  ),
+                  const SizedBox(height: 12),
+                  DropdownButtonFormField<String>(
+                    initialValue: category,
+                    decoration: const InputDecoration(
+                      labelText: 'Category',
+                      border: OutlineInputBorder(),
+                    ),
+                    items: categories
+                        .map((c) => DropdownMenuItem(value: c, child: Text(c)))
+                        .toList(),
+                    onChanged: (v) =>
+                        setState(() => category = v ?? categories.first),
+                  ),
+                  const SizedBox(height: 10),
+                  ListTile(
+                    contentPadding: EdgeInsets.zero,
+                    leading: const Icon(Icons.calendar_today_outlined, size: 18),
+                    title: const Text('Due Date'),
+                    trailing: Text(
+                      '${dueAt.day}/${dueAt.month}/${dueAt.year}',
+                      style: const TextStyle(fontWeight: FontWeight.w700),
+                    ),
+                    onTap: () async {
+                      final picked = await showDatePicker(
+                        context: ctx,
+                        initialDate: dueAt,
+                        firstDate: DateTime(2020),
+                        lastDate: DateTime(2035),
+                        helpText: 'Select Due Date',
+                      );
+                      if (picked != null) {
+                        setState(() {
+                          dueAt = DateTime.utc(
+                            picked.year,
+                            picked.month,
+                            picked.day,
+                            12,
+                          );
+                        });
+                      }
+                    },
+                  ),
+                  CheckboxListTile(
+                    contentPadding: EdgeInsets.zero,
+                    value: isEstimate,
+                    onChanged: (v) => setState(() => isEstimate = v ?? false),
+                    title: const Text('Estimated Amount'),
+                  ),
+                ],
               ),
-              const SizedBox(height: 12),
-              TextField(
-                controller: amountCtrl,
-                keyboardType:
-                    const TextInputType.numberWithOptions(decimal: true),
-                decoration: const InputDecoration(
-                  labelText: 'Amount (₹)',
-                  border: OutlineInputBorder(),
-                ),
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(ctx, false),
+                child: const Text('Cancel'),
               ),
-              CheckboxListTile(
-                contentPadding: EdgeInsets.zero,
-                value: isEstimate,
-                onChanged: (v) => setState(() => isEstimate = v ?? false),
-                title: const Text('Estimated Amount'),
+              FilledButton(
+                onPressed: () => Navigator.pop(ctx, true),
+                child: const Text('Save Commitment'),
               ),
             ],
           ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(ctx, false),
-              child: const Text('Cancel'),
-            ),
-            FilledButton(
-              onPressed: () => Navigator.pop(ctx, true),
-              child: const Text('Save Commitment'),
-            ),
-          ],
         ),
-      ),
-    );
-
-    if (ok != true || !context.mounted) return;
-    final paise = MoneyFormat.parseRupeesToPaise(amountCtrl.text);
-    final title = titleCtrl.text.trim();
-    if (paise == null || paise <= 0 || title.isEmpty) {
-      WorkbenchFeedback.show(
-        context,
-        'Enter Valid Title And Amount',
-        isError: true,
       );
-      return;
-    }
 
-    final now = ref.read(clockProvider).now().toUtc();
-    await ref.read(workbenchStoreProvider).saveCommitment(
-          CommitmentItem(
-            id: existing?.id ?? 'comm_${now.microsecondsSinceEpoch}',
-            title: title,
-            amountPaise: paise,
-            dueAt: existing?.dueAt ?? now.add(const Duration(days: 7)),
-            category: existing?.category ?? 'Bills & Utilities',
-            accountId: existing?.accountId,
-            cardAccountId: existing?.cardAccountId,
-            isIncluded: existing?.isIncluded ?? true,
-            matchedTransactionId: existing?.matchedTransactionId,
-            isReminderOnly: existing?.isReminderOnly ?? false,
-            isEstimate: isEstimate,
-            isUncertainMatch: existing?.isUncertainMatch ?? false,
-          ),
+      if (ok != true || !context.mounted) return;
+      final paise = MoneyFormat.parseRupeesToPaise(amountCtrl.text);
+      final title = titleCtrl.text.trim();
+      if (paise == null || paise <= 0 || title.isEmpty) {
+        WorkbenchFeedback.show(
+          context,
+          'Enter Valid Title And Amount',
+          isError: true,
         );
-    await ref.read(ledgerSnapshotProvider.notifier).refresh();
-    if (context.mounted) {
-      WorkbenchFeedback.show(context, 'Commitment Saved');
+        return;
+      }
+
+      final now = ref.read(clockProvider).now().toUtc();
+      await ref.read(workbenchStoreProvider).saveCommitment(
+            CommitmentItem(
+              id: existing?.id ?? 'comm_${now.microsecondsSinceEpoch}',
+              title: title,
+              amountPaise: paise,
+              dueAt: dueAt,
+              category: category,
+              accountId: existing?.accountId,
+              cardAccountId: existing?.cardAccountId,
+              isIncluded: existing?.isIncluded ?? true,
+              matchedTransactionId: existing?.matchedTransactionId,
+              isReminderOnly: existing?.isReminderOnly ?? false,
+              isEstimate: isEstimate,
+              isUncertainMatch: existing?.isUncertainMatch ?? false,
+              frequency: frequency,
+            ),
+          );
+      await ref.read(ledgerSnapshotProvider.notifier).refresh();
+      if (context.mounted) {
+        WorkbenchFeedback.show(context, 'Commitment Saved');
+      }
+    } finally {
+      titleCtrl.dispose();
+      amountCtrl.dispose();
     }
   }
 }

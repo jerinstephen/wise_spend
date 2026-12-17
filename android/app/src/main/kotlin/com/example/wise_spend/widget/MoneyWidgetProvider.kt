@@ -103,6 +103,7 @@ class MoneyWidgetProvider : AppWidgetProvider() {
             val totalOutstandingDisplay = payload.optString("totalOutstandingDisplay", "₹0")
             val billsRemainingDisplay = payload.optString("billsRemainingDisplay", "₹0")
             val earliestDueDateLabel = payload.optString("earliestDueDateLabel", "None")
+            val leftForMonthDisplay = payload.optString("leftForMonthDisplay", "Set Salary In Plan")
             val isOverLimit = payload.optBoolean("isOverLimit", false)
             val progress = (payload.optDouble("progressRatio", 0.0) * 100.0).toInt().coerceIn(0, 100)
             val billInLabel = payload.optString("billInLabel", "19 Days")
@@ -146,6 +147,23 @@ class MoneyWidgetProvider : AppWidgetProvider() {
                 views.setTextColor(R.id.widget_remaining, secondaryText)
                 views.setProgressBar(R.id.widget_progress_bar, 100, 0, false)
                 views.setTextViewText(R.id.widget_bill_in, "Set Up")
+                views.setTextViewText(R.id.widget_bank_balance, bankBalanceDisplay)
+                views.setTextViewText(R.id.widget_balance_label, "Bank Balance")
+                views.setTextColor(R.id.widget_balance_label, secondaryText)
+            } else if (widgetMode == "left_for_month") {
+                views.setTextViewText(R.id.widget_today_label, "Left For Month")
+                views.setTextViewText(R.id.widget_today_amount, leftForMonthDisplay)
+                views.setTextColor(
+                    R.id.widget_today_amount,
+                    if (leftForMonthDisplay.startsWith("−") || leftForMonthDisplay.startsWith("-")) debtRed else okTeal
+                )
+                views.setTextViewText(R.id.widget_today_split, "After EMIs, Loans & CC")
+                views.setTextViewText(R.id.widget_unbilled, "CC Due: $totalOutstandingDisplay")
+                views.setTextViewText(R.id.widget_period_spend, "Monthly Outlook")
+                views.setTextViewText(R.id.widget_remaining, leftForMonthDisplay)
+                views.setTextColor(R.id.widget_remaining, primaryText)
+                views.setProgressBar(R.id.widget_progress_bar, 100, 0, false)
+                views.setTextViewText(R.id.widget_bill_in, billInLabel)
                 views.setTextViewText(R.id.widget_bank_balance, bankBalanceDisplay)
                 views.setTextViewText(R.id.widget_balance_label, "Bank Balance")
                 views.setTextColor(R.id.widget_balance_label, secondaryText)

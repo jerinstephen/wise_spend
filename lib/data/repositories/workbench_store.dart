@@ -25,6 +25,7 @@ class WorkbenchPreferences {
     this.lastSmsSyncMs,
     this.nextPaydayAt,
     this.savingsToProtectPaise = 0,
+    this.monthlySalaryPaise,
     this.categoryBudgetsPaise = const {},
     this.customCategories = const [],
     this.autoLabelObvious = false,
@@ -46,6 +47,7 @@ class WorkbenchPreferences {
   final int? lastSmsSyncMs;
   final DateTime? nextPaydayAt;
   final int savingsToProtectPaise;
+  final int? monthlySalaryPaise;
   final Map<String, int> categoryBudgetsPaise;
   final List<String> customCategories;
   final bool autoLabelObvious;
@@ -142,6 +144,7 @@ class WorkbenchStore {
           : null,
       savingsToProtectPaise:
           int.tryParse(map['savingsToProtectPaise'] ?? '') ?? 0,
+      monthlySalaryPaise: int.tryParse(map['monthlySalaryPaise'] ?? ''),
       categoryBudgetsPaise: categoryBudgets,
       customCategories: customCats,
       autoLabelObvious: map['autoLabelObvious'] == 'true',
@@ -269,6 +272,7 @@ class WorkbenchStore {
             isReminderOnly: r.isReminderOnly,
             isEstimate: r.isEstimate,
             isUncertainMatch: r.isUncertainMatch,
+            frequency: CommitmentFrequency.fromStorage(r.frequency),
           ),
         )
         .toList(growable: false);
@@ -301,6 +305,7 @@ class WorkbenchStore {
       revision: _revision,
       savingsToProtectPaise: prefs.savingsToProtectPaise,
       nextPaydayUtc: prefs.nextPaydayAt,
+      monthlySalaryPaise: prefs.monthlySalaryPaise,
     );
 
     final snapshot = useIsolate
@@ -675,8 +680,73 @@ class WorkbenchStore {
               isReminderOnly: Value(item.isReminderOnly),
               isEstimate: Value(item.isEstimate),
               isUncertainMatch: Value(item.isUncertainMatch),
+              frequency: Value(item.frequency.storageKey),
             ),
           );
+      _revision++;
+    });
+  }
+
+  /// Marks a commitment paid/matched and, if Monthly, creates next month's obligation cleanly.
+  Future<void> matchAndRollCommitment({
+    required CommitmentItem item,
+    required String transactionId,
+  }) {
+    return _serializeWrite(() async {
+      await db.transaction(() async {
+        await db.into(db.commitments).insertOnConflictUpdate(
+              CommitmentsCompanion(
+                id: Value(item.id),
+                title: Value(item.title),
+                amountPaise: Value(item.amountPaise),
+                dueAt: Value(item.dueAt.toUtc()),
+                category: Value(item.category),
+                accountId: Value(item.accountId),
+                cardAccountId: Value(item.cardAccountId),
+                isIncluded: Value(item.isIncluded),
+                matchedTransactionId: Value(transactionId),
+                isReminderOnly: const Value(false),
+                isEstimate: Value(item.isEstimate),
+                isUncertainMatch: const Value(false),
+                frequency: Value(item.frequency.storageKey),
+              ),
+            );
+        if (item.frequency == CommitmentFrequency.monthly) {
+          final currentUtc = item.dueAt.toUtc();
+          final nextMonth = currentUtc.month == 12 ? 1 : currentUtc.month + 1;
+          final nextYear =
+              currentUtc.month == 12 ? currentUtc.year + 1 : currentUtc.year;
+          final maxDay = DateTime.utc(nextYear, nextMonth + 1, 0).day;
+          final clampedDay = currentUtc.day > maxDay ? maxDay : currentUtc.day;
+          final nextDue = DateTime.utc(
+            nextYear,
+            nextMonth,
+            clampedDay,
+            currentUtc.hour,
+            currentUtc.minute,
+          );
+          final nextId =
+              'comm_${nextYear}_${nextMonth}_${item.id.hashCode.abs()}';
+          await db.into(db.commitments).insert(
+                CommitmentsCompanion(
+                  id: Value(nextId),
+                  title: Value(item.title),
+                  amountPaise: Value(item.amountPaise),
+                  dueAt: Value(nextDue),
+                  category: Value(item.category),
+                  accountId: Value(item.accountId),
+                  cardAccountId: Value(item.cardAccountId),
+                  isIncluded: Value(item.isIncluded),
+                  matchedTransactionId: const Value(null),
+                  isReminderOnly: const Value(false),
+                  isEstimate: Value(item.isEstimate),
+                  isUncertainMatch: const Value(false),
+                  frequency: Value(item.frequency.storageKey),
+                ),
+                mode: InsertMode.insertOrIgnore,
+              );
+        }
+      });
       _revision++;
     });
   }

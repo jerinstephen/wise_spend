@@ -27,6 +27,7 @@ class LedgerResolutionRequest {
     required this.revision,
     this.savingsToProtectPaise = 0,
     this.nextPaydayUtc,
+    this.monthlySalaryPaise,
   });
 
   final List<AccountRecord> accounts;
@@ -44,6 +45,7 @@ class LedgerResolutionRequest {
   final int revision;
   final int savingsToProtectPaise;
   final DateTime? nextPaydayUtc;
+  final int? monthlySalaryPaise;
 }
 
 class TransferSuggestion {
@@ -71,6 +73,7 @@ class LedgerResolutionSnapshot {
     required this.cardSnapshots,
     required this.cardDetails,
     this.hiddenCards = const [],
+    this.hiddenBanks = const [],
     required this.commitmentEvaluation,
     required this.weeklyAllowance,
     this.unlabelledGroups = const [],
@@ -95,6 +98,7 @@ class LedgerResolutionSnapshot {
   final List<CardAccountSnapshot> cardSnapshots;
   final List<CardBillingDetail> cardDetails;
   final List<AccountRecord> hiddenCards;
+  final List<AccountRecord> hiddenBanks;
   final CommitmentEvaluation commitmentEvaluation;
   final WeeklyAllowanceStatus weeklyAllowance;
   final List<UnlabelledPayeeGroup> unlabelledGroups;
@@ -364,6 +368,7 @@ class LedgerIsolateResolver {
     // 2. Link card repayments against same-amount bank debits within a 48h window
     // so bank balance never double-counts a linked card repayment.
     final accountById = {for (final a in request.accounts) a.id: a};
+    _pairPaymentAlerts(resolved, accountById);
     _linkCardRepayments48h(resolved, accountById);
 
     // 3. Detect prepared transfer suggestions (matching debit/credit across accounts within 48h).
@@ -452,6 +457,7 @@ class LedgerIsolateResolver {
       transactions: resolved,
       asOf: asOf,
       cardDetails: cardDetails,
+      monthlySalaryPaise: request.monthlySalaryPaise,
     );
 
     final weeklyAllowance = CommitmentEngine.weeklyAllowance(
@@ -495,6 +501,9 @@ class LedgerIsolateResolver {
       cardSnapshots: cardSnapshots,
       cardDetails: cardDetails,
       hiddenCards: hiddenCards,
+      hiddenBanks: request.accounts
+          .where((a) => a.kind == AccountKind.bank && !a.isIncluded)
+          .toList(),
       commitmentEvaluation: commitmentEvaluation,
       weeklyAllowance: weeklyAllowance,
       unlabelledGroups: unlabelledGroups,
@@ -503,46 +512,88 @@ class LedgerIsolateResolver {
     );
   }
 
+  // HDFC sends both a receipt and a posting notice for the same payment.
+  static void _pairPaymentAlerts(List<FinancialTransaction> rows,
+      Map<String, AccountRecord> accounts) {
+    final receipts = <String, List<int>>{};
+    final postings = <String, List<int>>{};
+    for (var i = 0; i < rows.length; i++) {
+      final t = rows[i];
+      final card = accounts[t.accountId];
+      if (card == null || card.kind != AccountKind.creditCard ||
+          !card.institution.toUpperCase().contains('HDFC') ||
+          t.flow != FlowType.repayment || t.isDebit || t.isDuplicate ||
+          t.sourceRecordId == null || t.hasExplicitUserChoice) {
+        continue;
+      }
+      final day = WorkbenchTime.startOfDay(
+          WorkbenchTime.toLocal(t.effectiveAt, WorkbenchTime.istLocation()));
+      final key = '${t.accountId}|${t.amountPaise}|${day.millisecondsSinceEpoch}';
+      final label = t.payee.toLowerCase();
+      if (label == 'your credit card ending with ${card.last4}') {
+        receipts.putIfAbsent(key, () => []).add(i);
+      } else if (label == 'your card ending ${card.last4}') {
+        postings.putIfAbsent(key, () => []).add(i);
+      }
+    }
+    for (final entry in postings.entries) {
+      final matches = receipts[entry.key];
+      if (matches == null || matches.length != 1 || entry.value.length != 1) continue;
+      final i = entry.value.single;
+      rows[i] = rows[i].copyWith(isDuplicate: true, duplicateOfId: rows[matches.single].id);
+    }
+  }
+
   static void _linkCardRepayments48h(
     List<FinancialTransaction> txns,
     Map<String, AccountRecord> accountById,
   ) {
+    final consumed = <String>{};
     for (var i = 0; i < txns.length; i++) {
-      final cardRepay = txns[i];
-      if (cardRepay.isDuplicate || cardRepay.flow != FlowType.repayment) {
+      final payment = txns[i];
+      if (payment.isDuplicate || payment.flow != FlowType.repayment ||
+          payment.hasExplicitUserChoice || payment.linkedAccountId != null) {
         continue;
       }
-      final cardAcct = accountById[cardRepay.accountId];
-      if (cardAcct == null || cardAcct.kind != AccountKind.creditCard) {
-        continue;
-      }
+      final card = accountById[payment.accountId];
+      if (card == null || card.kind != AccountKind.creditCard) continue;
 
+      final issuer = card.institution.trim().toLowerCase();
+      final candidates = <int>[];
+      final references = <int>[];
       for (var j = 0; j < txns.length; j++) {
-        if (i == j) continue;
-        final bankDebit = txns[j];
-        if (bankDebit.isDuplicate || !bankDebit.isDebit) continue;
-        final bankAcct = accountById[bankDebit.accountId];
-        if (bankAcct == null || bankAcct.kind != AccountKind.bank) continue;
-        if (bankDebit.amountPaise != cardRepay.amountPaise) continue;
-        final hours =
-            bankDebit.effectiveAt.difference(cardRepay.effectiveAt).inHours.abs();
-        if (hours <= 48) {
-          txns[j] = bankDebit.copyWith(
-            flow: FlowType.repayment,
-            linkedAccountId: cardRepay.accountId,
-            category: 'Card Repayments',
-          );
-          // Mark the card-side duplicate repayment leg so it is not double-applied
-          // when linkedAccountId already targets the card.
-          if (cardRepay.linkedAccountId == null) {
-            txns[i] = cardRepay.copyWith(
-              isDuplicate: true,
-              duplicateOfId: bankDebit.id,
-            );
-          }
-          break;
+        final debit = txns[j];
+        if (debit.isDuplicate || !debit.isDebit || debit.hasExplicitUserChoice ||
+            debit.linkedAccountId != null || consumed.contains(debit.id) ||
+            (debit.flow != FlowType.spend && debit.flow != FlowType.repayment) ||
+            accountById[debit.accountId]?.kind != AccountKind.bank ||
+            debit.amountPaise != payment.amountPaise ||
+            debit.effectiveAt.difference(payment.effectiveAt).abs() >
+                const Duration(hours: 48)) {
+          continue;
+        }
+        if (payment.referenceNumber?.isNotEmpty == true &&
+            debit.referenceNumber?.isNotEmpty == true) {
+          if (payment.referenceNumber == debit.referenceNumber) references.add(j);
+          continue;
+        }
+        final payee = debit.payee.toLowerCase();
+        if (issuer.isNotEmpty && payee.contains(issuer) &&
+            RegExp(r'\b(?:credit\s*)?cards?\b').hasMatch(payee)) {
+          candidates.add(j);
         }
       }
+      final matches = references.isEmpty ? candidates : references;
+      if (matches.length != 1) continue;
+      final j = matches.single;
+      final debit = txns[j];
+      consumed.add(debit.id);
+      txns[j] = debit.copyWith(
+        flow: FlowType.repayment,
+        linkedAccountId: payment.accountId,
+        category: 'Card Repayments',
+      );
+      txns[i] = payment.copyWith(isDuplicate: true, duplicateOfId: debit.id);
     }
   }
 
@@ -550,7 +601,7 @@ class LedgerIsolateResolver {
     List<FinancialTransaction> txns,
   ) {
     final debits = txns
-        .where((t) => !t.isDuplicate && t.isDebit && t.flow == FlowType.spend)
+        .where((t) => !t.isDuplicate && !t.hasExplicitUserChoice && t.isDebit && t.flow == FlowType.spend)
         .toList();
     final credits = txns
         .where((t) => !t.isDuplicate && !t.isDebit && t.flow == FlowType.income)

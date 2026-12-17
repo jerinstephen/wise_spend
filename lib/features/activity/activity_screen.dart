@@ -33,13 +33,13 @@ class _ActivityScreenState extends ConsumerState<ActivityScreen> {
     final colors = WorkbenchColors.of(context);
     final filter = ref.watch(activityFilterProvider);
     final txnsAsync = ref.watch(activityTransactionsProvider);
-    final snapshot = ref.watch(ledgerSnapshotProvider).asData?.value;
     final prefs = ref.watch(preferencesProvider).asData?.value;
     final masked = prefs?.amountsHidden ?? false;
     final loc = WorkbenchTime.istLocation();
     final now = WorkbenchTime.now(loc, ref.read(clockProvider));
 
-    final hasActiveFilters = filter.flow != null ||
+    final hasActiveFilters =
+        filter.flow != null ||
         filter.searchQuery.isNotEmpty ||
         filter.year != null ||
         filter.category != null ||
@@ -64,8 +64,8 @@ class _ActivityScreenState extends ConsumerState<ActivityScreen> {
     final periodTitle = filter.day != null
         ? '${filter.day} ${monthsFull[periodMonth - 1]} $periodYear'
         : (filter.year != null
-            ? '${monthsFull[periodMonth - 1]} $periodYear'
-            : 'All Dates');
+              ? '${monthsFull[periodMonth - 1]} $periodYear'
+              : 'All Dates');
 
     return Scaffold(
       body: SafeArea(
@@ -78,11 +78,14 @@ class _ActivityScreenState extends ConsumerState<ActivityScreen> {
                   Expanded(
                     child: Text(
                       'Activity',
-                      style: Theme.of(context)
-                          .textTheme
-                          .headlineMedium
+                      style: Theme.of(context).textTheme.headlineMedium
                           ?.copyWith(fontWeight: FontWeight.w800),
                     ),
+                  ),
+                  IconButton(
+                    tooltip: 'Review transactions',
+                    icon: const Icon(Icons.inbox_outlined),
+                    onPressed: () => _review(context),
                   ),
                   Container(
                     decoration: BoxDecoration(
@@ -96,9 +99,9 @@ class _ActivityScreenState extends ConsumerState<ActivityScreen> {
                         setState(() => _showSearch = !_showSearch);
                         if (!_showSearch && _searchController.text.isNotEmpty) {
                           _searchController.clear();
-                          ref.read(activityFilterProvider.notifier).update(
-                                filter.copyWith(searchQuery: ''),
-                              );
+                          ref
+                              .read(activityFilterProvider.notifier)
+                              .update(filter.copyWith(searchQuery: ''));
                         }
                       },
                     ),
@@ -121,7 +124,9 @@ class _ActivityScreenState extends ConsumerState<ActivityScreen> {
                           helpText: 'Browse Day',
                         );
                         if (picked == null || !context.mounted) return;
-                        ref.read(activityFilterProvider.notifier).update(
+                        ref
+                            .read(activityFilterProvider.notifier)
+                            .update(
                               filter.copyWith(
                                 year: picked.year,
                                 month: picked.month,
@@ -154,21 +159,25 @@ class _ActivityScreenState extends ConsumerState<ActivityScreen> {
                     ),
                   ),
                   onChanged: (value) {
-                    ref.read(activityFilterProvider.notifier).update(
-                          filter.copyWith(searchQuery: value),
-                        );
+                    ref
+                        .read(activityFilterProvider.notifier)
+                        .update(filter.copyWith(searchQuery: value));
                   },
                 ),
               ),
             Padding(
               padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
-              child: Row(
+              child: Wrap(
+                alignment: WrapAlignment.spaceBetween,
+                crossAxisAlignment: WrapCrossAlignment.center,
                 children: [
                   InkWell(
                     borderRadius: BorderRadius.circular(8),
                     onTap: () {
                       if (filter.year == null) {
-                        ref.read(activityFilterProvider.notifier).update(
+                        ref
+                            .read(activityFilterProvider.notifier)
+                            .update(
                               filter.copyWith(
                                 year: now.year,
                                 month: now.month,
@@ -176,12 +185,13 @@ class _ActivityScreenState extends ConsumerState<ActivityScreen> {
                               ),
                             );
                       } else {
-                        ref.read(activityFilterProvider.notifier).update(
-                              filter.copyWith(clearPeriod: true),
-                            );
+                        ref
+                            .read(activityFilterProvider.notifier)
+                            .update(filter.copyWith(clearPeriod: true));
                       }
                     },
                     child: Row(
+                      mainAxisSize: MainAxisSize.min,
                       children: [
                         Text(
                           periodTitle,
@@ -194,20 +204,14 @@ class _ActivityScreenState extends ConsumerState<ActivityScreen> {
                       ],
                     ),
                   ),
-                  const Spacer(),
-                  if (snapshot != null)
-                    Text(
-                      '${MoneyFormat.formatPaise(snapshot.monthlySpendPaise, masked: masked)} Out',
-                      style: TextStyle(color: colors.textMuted, fontSize: 13),
-                    ),
                   if (hasActiveFilters) ...[
                     const SizedBox(width: 8),
                     TextButton(
                       onPressed: () {
                         _searchController.clear();
-                        ref.read(activityFilterProvider.notifier).update(
-                              const ActivityFilter(),
-                            );
+                        ref
+                            .read(activityFilterProvider.notifier)
+                            .update(const ActivityFilter());
                         WorkbenchFeedback.show(
                           context,
                           'Activity Filters Cleared',
@@ -228,62 +232,46 @@ class _ActivityScreenState extends ConsumerState<ActivityScreen> {
                     colors,
                     label: 'All',
                     selected: filter.flow == null,
-                    onTap: () => ref.read(activityFilterProvider.notifier).update(
-                          filter.copyWith(clearFlow: true),
-                        ),
+                    onTap: () => ref
+                        .read(activityFilterProvider.notifier)
+                        .update(filter.copyWith(clearFlow: true)),
                   ),
                   const SizedBox(width: 8),
                   _pillFilter(
                     colors,
                     label: 'Spending',
                     selected: filter.flow == FlowType.spend,
-                    onTap: () => ref.read(activityFilterProvider.notifier).update(
-                          filter.copyWith(flow: FlowType.spend),
-                        ),
+                    onTap: () => ref
+                        .read(activityFilterProvider.notifier)
+                        .update(filter.copyWith(flow: FlowType.spend)),
                   ),
                   const SizedBox(width: 8),
                   _pillFilter(
                     colors,
                     label: 'Money In',
                     selected: filter.flow == FlowType.income,
-                    onTap: () => ref.read(activityFilterProvider.notifier).update(
-                          filter.copyWith(flow: FlowType.income),
-                        ),
+                    onTap: () => ref
+                        .read(activityFilterProvider.notifier)
+                        .update(filter.copyWith(flow: FlowType.income)),
                   ),
                   const SizedBox(width: 8),
                   _pillFilter(
                     colors,
                     label: 'Transfers',
                     selected: filter.flow == FlowType.transfer,
-                    onTap: () => ref.read(activityFilterProvider.notifier).update(
-                          filter.copyWith(flow: FlowType.transfer),
-                        ),
+                    onTap: () => ref
+                        .read(activityFilterProvider.notifier)
+                        .update(filter.copyWith(flow: FlowType.transfer)),
+                  ),
+                  const SizedBox(width: 8),
+                  ActionChip(
+                    avatar: const Icon(Icons.credit_card_outlined, size: 16),
+                    label: const Text('CC Activity'),
+                    onPressed: () => context.push('/accounts/cc-activity'),
                   ),
                 ],
               ),
             ),
-            if (snapshot != null && snapshot.unlabelledGroups.isNotEmpty)
-              Padding(
-                padding: const EdgeInsets.fromLTRB(16, 4, 16, 6),
-                child: Card(
-                  child: ListTile(
-                    dense: true,
-                    leading: Icon(
-                      Icons.circle,
-                      size: 10,
-                      color: colors.pinkAccent,
-                    ),
-                    title: Text(
-                      'Label In Batches · ${snapshot.unlabelledGroups.length} Groups, Biggest First',
-                      style: const TextStyle(fontWeight: FontWeight.w600),
-                    ),
-                    trailing: Icon(Icons.chevron_right, color: colors.textMuted),
-                    onTap: () => context.push('/label-spending'),
-                  ),
-                ),
-              ),
-            if (snapshot != null && snapshot.transferSuggestions.isNotEmpty)
-              _buildTransferCard(context, colors, snapshot, masked),
             Expanded(
               child: txnsAsync.when(
                 skipLoadingOnReload: true,
@@ -309,11 +297,7 @@ class _ActivityScreenState extends ConsumerState<ActivityScreen> {
                     final key = '${local.year}-${local.month}-${local.day}';
                     if (sections.isEmpty || sections.last.key != key) {
                       sections.add(
-                        _DaySection(
-                          key: key,
-                          day: local,
-                          txns: [txn],
-                        ),
+                        _DaySection(key: key, day: local, txns: [txn]),
                       );
                     } else {
                       sections.last.txns.add(txn);
@@ -331,7 +315,15 @@ class _ActivityScreenState extends ConsumerState<ActivityScreen> {
                             0,
                             (s, t) => s + t.effectivePersonalAmountPaise,
                           );
-                      const wds = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
+                      const wds = [
+                        'Mon',
+                        'Tue',
+                        'Wed',
+                        'Thu',
+                        'Fri',
+                        'Sat',
+                        'Sun',
+                      ];
                       const ms = [
                         'Jan',
                         'Feb',
@@ -347,7 +339,7 @@ class _ActivityScreenState extends ConsumerState<ActivityScreen> {
                         'Dec',
                       ];
                       final header =
-                          '${wds[sec.day.weekday - 1]} ${sec.day.day} ${ms[sec.day.month - 1]}';
+                          '${wds[sec.day.weekday - 1]} ${sec.day.day} ${ms[sec.day.month - 1]}${sec.day.year == now.year ? '' : ' ${sec.day.year}'}';
 
                       return Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
@@ -380,16 +372,15 @@ class _ActivityScreenState extends ConsumerState<ActivityScreen> {
                               ],
                             ),
                           ),
-                          ...sec.txns.map(
-                            (txn) => Card(
+                          ...sec.txns.map((txn) {
+                            final name = _displayPayee(txn);
+                            return Card(
                               margin: const EdgeInsets.only(bottom: 8),
                               child: ListTile(
                                 leading: CircleAvatar(
                                   backgroundColor: colors.tonalPill,
                                   child: Text(
-                                    txn.payee.isNotEmpty
-                                        ? txn.payee[0].toUpperCase()
-                                        : '?',
+                                    name.characters.first.toUpperCase(),
                                     style: TextStyle(
                                       color: colors.textPrimary,
                                       fontWeight: FontWeight.w700,
@@ -397,13 +388,26 @@ class _ActivityScreenState extends ConsumerState<ActivityScreen> {
                                   ),
                                 ),
                                 title: Text(
-                                  txn.payee,
+                                  name,
                                   style: const TextStyle(
                                     fontWeight: FontWeight.w600,
                                   ),
                                 ),
                                 subtitle: Text(
-                                  '${txn.category} · ${txn.flow.label} · ${txn.paymentMethod.label}',
+                                  {
+                                    if (txn.category != 'General Spend')
+                                      txn.category,
+                                    if (txn.flow != FlowType.spend)
+                                      txn.flow.label,
+                                    if (txn.paymentMethod !=
+                                        PaymentMethod.other)
+                                      txn.paymentMethod.label,
+                                    if (txn.category == 'General Spend' &&
+                                        txn.flow == FlowType.spend &&
+                                        txn.paymentMethod ==
+                                            PaymentMethod.other)
+                                      'Payment',
+                                  }.join(' · '),
                                   style: TextStyle(color: colors.textMuted),
                                 ),
                                 trailing: AmountText(
@@ -415,15 +419,13 @@ class _ActivityScreenState extends ConsumerState<ActivityScreen> {
                                   showPlusForPositive:
                                       txn.flow == FlowType.income,
                                   debtHighlight: txn.flow == FlowType.spend,
-                                  style: Theme.of(context)
-                                      .textTheme
-                                      .titleMedium
+                                  style: Theme.of(context).textTheme.titleMedium
                                       ?.copyWith(fontWeight: FontWeight.w700),
                                 ),
                                 onTap: () => _openPaymentDetail(context, txn),
                               ),
-                            ),
-                          ),
+                            );
+                          }),
                         ],
                       );
                     },
@@ -452,6 +454,17 @@ class _ActivityScreenState extends ConsumerState<ActivityScreen> {
     );
   }
 
+  String _displayPayee(FinancialTransaction txn) {
+    final raw = txn.payee.trim();
+    if (txn.hasExplicitUserChoice && raw.isNotEmpty) return raw;
+    final cleaned = raw.replaceAll(RegExp(r'^[._\s]+|[._\s]+$'), '');
+    if (cleaned.isEmpty ||
+        const {'report', 'be credited'}.contains(cleaned.toLowerCase())) {
+      return txn.isDebit ? 'Outgoing payment' : 'Incoming payment';
+    }
+    return cleaned;
+  }
+
   Widget _pillFilter(
     WorkbenchColors colors, {
     required String label,
@@ -461,6 +474,9 @@ class _ActivityScreenState extends ConsumerState<ActivityScreen> {
     return ChoiceChip(
       label: Text(label),
       selected: selected,
+      showCheckmark: false,
+      padding: const EdgeInsets.symmetric(horizontal: 2),
+      labelPadding: const EdgeInsets.symmetric(horizontal: 8),
       selectedColor: colors.pinkAccent,
       backgroundColor: colors.tonalPill,
       side: BorderSide.none,
@@ -472,95 +488,206 @@ class _ActivityScreenState extends ConsumerState<ActivityScreen> {
     );
   }
 
-  Widget _buildTransferCard(
+  void _review(BuildContext context) {
+    showModalBottomSheet<void>(
+      context: context,
+      useRootNavigator: true,
+      useSafeArea: true,
+      isScrollControlled: true,
+      showDragHandle: true,
+      builder: (sheet) => Consumer(
+        builder: (_, watchRef, _) {
+          final data = watchRef.watch(ledgerSnapshotProvider).asData?.value;
+          final masked =
+              watchRef.watch(preferencesProvider).asData?.value.amountsHidden ??
+              false;
+          if (data == null) return const LinearProgressIndicator();
+          return SingleChildScrollView(
+            padding: const EdgeInsets.fromLTRB(16, 0, 16, 24),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Text(
+                  'Review transactions',
+                  style: Theme.of(sheet).textTheme.titleLarge,
+                ),
+                ListTile(
+                  leading: const Icon(Icons.label_outline),
+                  title: const Text('Label spending'),
+                  subtitle: Text(
+                    '${data.unlabelledGroups.length} groups without a label',
+                  ),
+                  trailing: const Icon(Icons.chevron_right),
+                  onTap: () {
+                    Navigator.pop(sheet);
+                    context.push('/label-spending');
+                  },
+                ),
+                if (data.transferSuggestions.isNotEmpty)
+                  _buildNeedsYouCard(
+                    sheet,
+                    WorkbenchColors.of(sheet),
+                    data,
+                    masked,
+                  )
+                else
+                  const ListTile(title: Text('No transfers to review')),
+              ],
+            ),
+          );
+        },
+      ),
+    );
+  }
+
+  Widget _buildNeedsYouCard(
     BuildContext context,
     WorkbenchColors colors,
     LedgerResolutionSnapshot snapshot,
     bool masked,
   ) {
-    final s = snapshot.transferSuggestions.first;
-    final debit = snapshot.resolvedTransactions
-        .where((FinancialTransaction t) => t.id == s.debitTransactionId)
+    final suggestion = snapshot.transferSuggestions.first;
+    final debitTxn = snapshot.resolvedTransactions
+        .where(
+          (FinancialTransaction t) => t.id == suggestion.debitTransactionId,
+        )
         .firstOrNull;
     final credit = snapshot.resolvedTransactions
-        .where((FinancialTransaction t) => t.id == s.creditTransactionId)
+        .where((t) => t.id == suggestion.creditTransactionId)
         .firstOrNull;
+    final payee = debitTxn == null
+        ? 'Outgoing payment'
+        : _displayPayee(debitTxn);
+    final incoming = credit == null
+        ? 'Incoming payment'
+        : _displayPayee(credit);
+    final date = debitTxn == null
+        ? ''
+        : MaterialLocalizations.of(context).formatMediumDate(
+            WorkbenchTime.toLocal(
+              debitTxn.effectiveAt,
+              WorkbenchTime.istLocation(),
+            ),
+          );
 
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(16, 4, 16, 6),
-      child: Card(
-        color: colors.amberSurface,
-        shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(18),
-          side: BorderSide(color: colors.amberAccent.withValues(alpha: 0.45)),
-        ),
-        child: Padding(
-          padding: const EdgeInsets.all(14),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Row(
-                children: [
-                  Icon(Icons.swap_vert, size: 16, color: colors.amberAccent),
-                  const SizedBox(width: 6),
-                  Text(
-                    'Looks Like A Transfer',
-                    style: TextStyle(
-                      color: colors.amberAccent,
-                      fontSize: 12,
-                      fontWeight: FontWeight.w700,
-                    ),
+    return Card(
+      color: colors.amberSurface,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(18),
+        side: BorderSide(color: colors.amberAccent.withValues(alpha: 0.45)),
+      ),
+      child: Padding(
+        padding: const EdgeInsets.all(16),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                Icon(Icons.circle, size: 8, color: colors.amberAccent),
+                const SizedBox(width: 8),
+                Text(
+                  'Possible transfers · ${snapshot.transferSuggestions.length}',
+                  style: TextStyle(
+                    color: colors.amberAccent,
+                    fontSize: 12,
+                    fontWeight: FontWeight.w700,
                   ),
-                ],
-              ),
-              const SizedBox(height: 8),
-              Row(
-                mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                children: [
-                  Expanded(child: Text(debit?.payee ?? 'Outgoing Debit')),
-                  AmountText(
-                    s.amountPaise,
-                    useTrueMinusForPositive: true,
-                    debtHighlight: true,
-                  ),
-                ],
-              ),
-              const SizedBox(height: 4),
-              Row(
-                mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                children: [
-                  Expanded(child: Text(credit?.payee ?? 'Credit Received')),
-                  AmountText(s.amountPaise, showPlusForPositive: true),
-                ],
-              ),
-              const SizedBox(height: 10),
-              FilledButton(
-                style: FilledButton.styleFrom(
-                  backgroundColor: colors.amberAccent,
-                  foregroundColor: const Color(0xFF221806),
-                  minimumSize: const Size.fromHeight(44),
                 ),
-                onPressed: () async {
-                  await ref.read(workbenchStoreProvider).confirmTransferPair(
-                        debitTransactionId: s.debitTransactionId,
-                        creditTransactionId: s.creditTransactionId,
+              ],
+            ),
+            const SizedBox(height: 8),
+            Text(
+              '${MoneyFormat.formatPaise(suggestion.amountPaise, masked: masked)} · $date',
+              style: Theme.of(context).textTheme.titleMedium
+                  ?.copyWith(fontWeight: FontWeight.w700),
+            ),
+            const SizedBox(height: 4),
+            Text(
+              'Debit · $payee\nCredit · $incoming\n\nWas this a transfer between your accounts?',
+              style: TextStyle(color: colors.textMuted, fontSize: 13),
+            ),
+            const SizedBox(height: 12),
+            Wrap(
+              spacing: 8,
+              runSpacing: 8,
+              children: [
+                FilledButton(
+                  style: FilledButton.styleFrom(
+                    backgroundColor: colors.pinkAccent,
+                    foregroundColor: colors.onPinkAccent,
+                  ),
+                  onPressed: () async {
+                    await ref
+                        .read(workbenchStoreProvider)
+                        .confirmTransferPair(
+                          debitTransactionId: suggestion.debitTransactionId,
+                          creditTransactionId: suggestion.creditTransactionId,
+                        );
+                    await ref.read(ledgerSnapshotProvider.notifier).refresh();
+                    if (context.mounted) {
+                      WorkbenchFeedback.show(
+                        context,
+                        'Confirmed As Own-Account Transfer',
                       );
-                  await ref.read(ledgerSnapshotProvider.notifier).refresh();
-                  ref.invalidate(activityTransactionsProvider);
-                  if (context.mounted) {
-                    WorkbenchFeedback.show(
-                      context,
-                      'Marked As Transfer, Not Spending',
-                    );
-                  }
-                },
-                child: const Text(
-                  'Mark As Transfer, Not Spending',
-                  style: TextStyle(fontWeight: FontWeight.w700),
+                    }
+                  },
+                  child: const Text('Transfer'),
                 ),
-              ),
-            ],
-          ),
+                OutlinedButton(
+                  style: OutlinedButton.styleFrom(
+                    backgroundColor: colors.tonalPill,
+                    side: BorderSide.none,
+                  ),
+                  onPressed: debitTxn == null
+                      ? null
+                      : () async {
+                          await ref
+                              .read(workbenchStoreProvider)
+                              .saveTransactionEdit(
+                                updated: debitTxn.copyWith(
+                                  flow: FlowType.spend,
+                                  hasExplicitUserChoice: true,
+                                ),
+                                previous: debitTxn,
+                              );
+                          await ref
+                              .read(ledgerSnapshotProvider.notifier)
+                              .refresh();
+                          if (context.mounted) {
+                            WorkbenchFeedback.show(context, 'Kept As Spending');
+                          }
+                        },
+                  child: const Text('Spending'),
+                ),
+                OutlinedButton(
+                  style: OutlinedButton.styleFrom(
+                    backgroundColor: colors.tonalPill,
+                    side: BorderSide.none,
+                  ),
+                  onPressed: debitTxn == null
+                      ? null
+                      : () async {
+                          await ref
+                              .read(workbenchStoreProvider)
+                              .saveTransactionEdit(
+                                updated: debitTxn.copyWith(
+                                  flow: FlowType.notMe,
+                                  hasExplicitUserChoice: true,
+                                ),
+                                previous: debitTxn,
+                              );
+                          await ref
+                              .read(ledgerSnapshotProvider.notifier)
+                              .refresh();
+                          if (context.mounted) {
+                            WorkbenchFeedback.show(context, 'Marked As Not Me');
+                          }
+                        },
+                  child: const Text('Not Me'),
+                ),
+              ],
+            ),
+          ],
         ),
       ),
     );

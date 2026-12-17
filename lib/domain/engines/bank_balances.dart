@@ -63,7 +63,7 @@ class BankBalances {
   }) {
     final loc = location ?? WorkbenchTime.istLocation();
     final rawBankAccounts = accounts
-        .where((a) => a.kind == AccountKind.bank && a.isIncluded)
+        .where((a) => a.kind == AccountKind.bank)
         .toList(growable: false);
 
     // Identify banks that already have at least one numbered account (last4 != '0000').
@@ -76,6 +76,7 @@ class BankBalances {
 
     // Drop unidentified accounts for banks that have a numbered account, then sort alphabetically.
     final eligibleBankAccounts = rawBankAccounts.where((a) {
+      if (!a.isIncluded) return false;
       if (_hasKnownLast4(a.last4)) return true;
       return !banksWithKnownLast4.contains(a.institution.trim().toUpperCase());
     }).toList()
@@ -150,30 +151,7 @@ class BankBalances {
                   account.manualBalanceUpdatedAt!
                       .isAfter(latestObs.observedAt)));
 
-      if (hasNewerManual) {
-        final bal = account.manualBalancePaise!;
-        hasAnyBalance = true;
-        anyManualUsed = true;
-        combinedTotal += bal;
-        summaries.add(
-          AccountBalanceSummary(
-            account: account,
-            balancePaise: bal,
-            latestObservation: latestObs,
-            previousObservation: prevObs,
-            changeSincePreviousReportPaise:
-                prevObs != null ? bal - prevObs.balancePaise : null,
-            balanceHistory: history,
-            matchedTransactions: matchedTxns,
-            usedManualFallback: true,
-            usedNewerManualOverride: latestObs != null,
-            appliedMovementsCount: 0,
-          ),
-        );
-        continue;
-      }
-
-      if (latestObs == null) {
+      if (!hasNewerManual && latestObs == null) {
         summaries.add(
           AccountBalanceSummary(
             account: account,
@@ -190,11 +168,17 @@ class BankBalances {
         continue;
       }
 
-      var running = latestObs.balancePaise;
+      anyManualUsed |= hasNewerManual;
+      final baseline = hasNewerManual
+          ? account.manualBalanceUpdatedAt
+          : latestObs!.observedAt;
+      var running = hasNewerManual
+          ? account.manualBalancePaise!
+          : latestObs!.balancePaise;
       var movementCount = 0;
 
       for (final txn in activeTxns) {
-        if (!txn.effectiveAt.isAfter(latestObs.observedAt)) {
+        if (baseline == null || !txn.effectiveAt.isAfter(baseline)) {
           continue;
         }
         if (txn.accountId == account.id) {
@@ -219,7 +203,8 @@ class BankBalances {
               prevObs != null ? running - prevObs.balancePaise : null,
           balanceHistory: history,
           matchedTransactions: matchedTxns,
-          usedManualFallback: false,
+          usedManualFallback: hasNewerManual,
+          usedNewerManualOverride: hasNewerManual && latestObs != null,
           appliedMovementsCount: movementCount,
         ),
       );

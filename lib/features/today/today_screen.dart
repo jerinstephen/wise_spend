@@ -7,7 +7,6 @@ import 'package:go_router/go_router.dart';
 import '../../core/money.dart';
 import '../../core/time_utils.dart';
 import '../../core/workbench_theme.dart';
-import '../../domain/engines/ledger_isolate_resolver.dart';
 import '../../domain/models/financial_models.dart';
 import '../../providers/workbench_providers.dart';
 import '../mindful/before_you_buy_sheet.dart';
@@ -96,17 +95,18 @@ class _TodayScreenState extends ConsumerState<TodayScreen> {
                 .where((b) => b.balancePaise != null)
                 .firstOrNull;
             final comm = snapshot.commitmentEvaluation;
-            final isEmpty = snapshot.resolvedTransactions.isEmpty &&
+            final isEmpty =
+                snapshot.resolvedTransactions.isEmpty &&
                 bankRes.perAccount.isEmpty;
 
             final syncTime = prefs?.lastSyncAt != null
                 ? _formatTime(prefs!.lastSyncAt!)
                 : null;
             final bankStrip = bankRes.combinedBalancePaise != null
-                ? '${MoneyFormat.formatPaise(bankRes.combinedBalancePaise!, masked: masked)} In ${primaryBank?.account.name ?? 'Bank'}${primaryBank != null ? ' ••${primaryBank.account.last4}' : ''}${syncTime != null ? ' · From SMS, $syncTime' : ''}'
+                ? '${MoneyFormat.formatPaise(bankRes.combinedBalancePaise!, masked: masked)} In ${primaryBank?.account.name ?? 'Bank'}${primaryBank != null ? ' ••${primaryBank.account.last4}' : ''}${syncTime != null ? '\nLast sync · $syncTime' : ''}'
                 : (smsState.isSyncing
-                    ? 'Reading Mobile SMS Messages...'
-                    : 'Bank Balance Unavailable');
+                      ? 'Reading Mobile SMS Messages...'
+                      : 'Bank Balance Unavailable');
 
             final dailyPacePaise = pace?.dailyPacePaise;
             final spentTodayPaise = pace?.spentTodayPaise ?? 0;
@@ -156,9 +156,7 @@ class _TodayScreenState extends ConsumerState<TodayScreen> {
                             const SizedBox(height: 2),
                             Text(
                               'Today',
-                              style: Theme.of(context)
-                                  .textTheme
-                                  .headlineMedium
+                              style: Theme.of(context).textTheme.headlineMedium
                                   ?.copyWith(fontWeight: FontWeight.w800),
                             ),
                           ],
@@ -168,8 +166,7 @@ class _TodayScreenState extends ConsumerState<TodayScreen> {
                         colors,
                         tooltip: 'Deductions & Attention',
                         icon: Icons.notifications_none_rounded,
-                        badge: comm.overdueCommitments.isNotEmpty ||
-                            snapshot.transferSuggestions.isNotEmpty,
+                        badge: comm.overdueCommitments.isNotEmpty,
                         onPressed: () => context.push('/deductions'),
                       ),
                       const SizedBox(width: 8),
@@ -204,7 +201,6 @@ class _TodayScreenState extends ConsumerState<TodayScreen> {
                                 fontSize: 13.5,
                                 fontWeight: FontWeight.w600,
                               ),
-                              overflow: TextOverflow.ellipsis,
                             ),
                           ),
                           Icon(
@@ -258,8 +254,9 @@ class _TodayScreenState extends ConsumerState<TodayScreen> {
                                     ),
                                     onPressed: () async {
                                       final res = await ref
-                                          .read(smsSyncControllerProvider
-                                              .notifier)
+                                          .read(
+                                            smsSyncControllerProvider.notifier,
+                                          )
                                           .ensurePermissionAndSync(
                                             forceRequestIfDenied: true,
                                           );
@@ -268,7 +265,8 @@ class _TodayScreenState extends ConsumerState<TodayScreen> {
                                         WorkbenchFeedback.show(
                                           context,
                                           res.statusMessage!,
-                                          isError: res.permissionStatus ==
+                                          isError:
+                                              res.permissionStatus ==
                                               SmsPermissionStatus.denied,
                                         );
                                       }
@@ -325,8 +323,10 @@ class _TodayScreenState extends ConsumerState<TodayScreen> {
                                           ? null
                                           : () async {
                                               final res = await ref
-                                                  .read(smsSyncControllerProvider
-                                                      .notifier)
+                                                  .read(
+                                                    smsSyncControllerProvider
+                                                        .notifier,
+                                                  )
                                                   .ensurePermissionAndSync(
                                                     forceRequestIfDenied: true,
                                                   );
@@ -335,8 +335,8 @@ class _TodayScreenState extends ConsumerState<TodayScreen> {
                                                 WorkbenchFeedback.show(
                                                   context,
                                                   res.statusMessage!,
-                                                  isError: res
-                                                          .permissionStatus ==
+                                                  isError:
+                                                      res.permissionStatus ==
                                                       SmsPermissionStatus
                                                           .denied,
                                                 );
@@ -481,11 +481,6 @@ class _TodayScreenState extends ConsumerState<TodayScreen> {
                     ),
                   ),
                   const SizedBox(height: 12),
-                  // Needs You inline triage card (Page 1)
-                  if (snapshot.transferSuggestions.isNotEmpty) ...[
-                    _buildNeedsYouCard(context, colors, snapshot, masked),
-                    const SizedBox(height: 12),
-                  ],
                   // Thinking Of Buying Something? Blush Pink Banner (Page 1 -> Page 2)
                   Material(
                     color: colors.pinkAccent,
@@ -529,8 +524,9 @@ class _TodayScreenState extends ConsumerState<TodayScreen> {
                                   Text(
                                     "Check It Against Today's Pace First",
                                     style: TextStyle(
-                                      color: colors.onPinkAccent
-                                          .withValues(alpha: 0.8),
+                                      color: colors.onPinkAccent.withValues(
+                                        alpha: 0.8,
+                                      ),
                                       fontSize: 13,
                                     ),
                                   ),
@@ -574,7 +570,9 @@ class _TodayScreenState extends ConsumerState<TodayScreen> {
                         subtitle: Text(
                           comm.unmatchedCommitments.isNotEmpty
                               ? 'Due ${comm.unmatchedCommitments.first.dueAt.day}/${comm.unmatchedCommitments.first.dueAt.month} · Set Aside In Plan'
-                              : 'Included In Safe To Spend',
+                              : snapshot.cardDetails.any((d) => d.latestStatement?.isEmiOffer == true)
+                                  ? 'Estimate based on SMS · Included in plan'
+                                  : 'Included In Safe To Spend',
                           style: TextStyle(color: colors.textMuted),
                         ),
                         trailing: Icon(
@@ -587,51 +585,101 @@ class _TodayScreenState extends ConsumerState<TodayScreen> {
                     const SizedBox(height: 12),
                   ],
                   // Quick Metrics Row (Preserves Bank Balance & Today Card/UPI visibility)
-                  Row(
-                    children: [
-                      Expanded(
-                        child: SummaryMetricCard(
-                          title: 'Today Card & UPI',
-                          onTap: () => context.go('/activity'),
-                          child: AmountText(
-                            snapshot.todayBreakdown.combinedPaise,
-                            useTrueMinusForPositive: true,
-                            debtHighlight:
-                                snapshot.todayBreakdown.combinedPaise > 0,
-                            style: Theme.of(context)
-                                .textTheme
-                                .titleLarge
-                                ?.copyWith(fontWeight: FontWeight.w700),
+                  LayoutBuilder(
+                    builder: (context, bounds) {
+                      final wide =
+                          bounds.maxWidth >=
+                          MediaQuery.textScalerOf(context).scale(440);
+                      final width = wide
+                          ? (bounds.maxWidth - 12) / 2
+                          : bounds.maxWidth;
+                      return Wrap(
+                        spacing: 12,
+                        runSpacing: 12,
+                        children: [
+                          SizedBox(
+                            width: width,
+                            child: SummaryMetricCard(
+                              title: 'Today Card & UPI',
+                              onTap: () => context.go('/activity'),
+                              child: AmountText(
+                                snapshot.todayBreakdown.combinedPaise,
+                                useTrueMinusForPositive: true,
+                                debtHighlight:
+                                    snapshot.todayBreakdown.combinedPaise > 0,
+                                style: Theme.of(context).textTheme.titleLarge
+                                    ?.copyWith(fontWeight: FontWeight.w700),
+                              ),
+                            ),
                           ),
-                        ),
-                      ),
-                      const SizedBox(width: 12),
-                      Expanded(
-                        child: SummaryMetricCard(
-                          title: 'After Commitments',
-                          onTap: () => context.push('/deductions'),
-                          child: AmountText(
-                            comm.afterCommitmentsPaise,
-                            debtHighlight: comm.isShortfall,
-                            style: Theme.of(context)
-                                .textTheme
-                                .titleLarge
-                                ?.copyWith(fontWeight: FontWeight.w700),
+                          SizedBox(
+                            width: width,
+                            child: SummaryMetricCard(
+                              title: 'After Commitments',
+                              onTap: () => context.push('/deductions'),
+                              child: AmountText(
+                                comm.afterCommitmentsPaise,
+                                debtHighlight: comm.isShortfall,
+                                style: Theme.of(context).textTheme.titleLarge
+                                    ?.copyWith(fontWeight: FontWeight.w700),
+                              ),
+                            ),
                           ),
-                        ),
-                      ),
-                    ],
+                        ],
+                      );
+                    },
                   ),
+                  if (comm.leftForMonthPaise != null) ...[
+                    const SizedBox(height: 12),
+                    Card(
+                      child: ListTile(
+                        leading: Icon(
+                          Icons.account_balance_wallet_outlined,
+                          color: colors.mintAccent,
+                        ),
+                        title: const Text(
+                          'What You May Have Left This Month',
+                          style: TextStyle(fontWeight: FontWeight.w700),
+                        ),
+                        subtitle: Text(
+                          'After EMIs, Loans, Commitments & Card Liability',
+                          style: TextStyle(
+                            color: colors.textMuted,
+                            fontSize: 12.5,
+                          ),
+                        ),
+                        trailing: AmountText(
+                          comm.leftForMonthPaise,
+                          debtHighlight: comm.leftForMonthPaise! < 0,
+                          style: Theme.of(context)
+                              .textTheme
+                              .titleMedium
+                              ?.copyWith(fontWeight: FontWeight.w700),
+                        ),
+                        onTap: () => context.push('/deductions'),
+                      ),
+                    ),
+                  ],
                   const SizedBox(height: 14),
                   Wrap(
                     spacing: 8,
                     runSpacing: 8,
                     children: [
                       ActionChip(
-                        avatar: const Icon(Icons.account_balance_outlined,
-                            size: 18),
+                        avatar: const Icon(
+                          Icons.account_balance_outlined,
+                          size: 18,
+                        ),
                         label: const Text('Accounts & Cards'),
                         onPressed: () => context.push('/accounts'),
+                      ),
+                      ActionChip(
+                        avatar: const Icon(
+                          Icons.credit_card_outlined,
+                          size: 18,
+                        ),
+                        label: const Text('CC Activity'),
+                        onPressed: () => context.push('/accounts/cc-activity'),
                       ),
                       ActionChip(
                         avatar: const Icon(Icons.label_outline, size: 18),
@@ -671,147 +719,6 @@ class _TodayScreenState extends ConsumerState<TodayScreen> {
               ],
             ),
           ),
-        ),
-      ),
-    );
-  }
-
-  Widget _buildNeedsYouCard(
-    BuildContext context,
-    WorkbenchColors colors,
-    LedgerResolutionSnapshot snapshot,
-    bool masked,
-  ) {
-    final suggestion = snapshot.transferSuggestions.first;
-    final debitTxn = snapshot.resolvedTransactions
-        .where((FinancialTransaction t) => t.id == suggestion.debitTransactionId)
-        .firstOrNull;
-    final payee = debitTxn?.payee ?? 'Transfer Match';
-
-    return Card(
-      color: colors.amberSurface,
-      shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(18),
-        side: BorderSide(color: colors.amberAccent.withValues(alpha: 0.45)),
-      ),
-      child: Padding(
-        padding: const EdgeInsets.all(16),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Row(
-              children: [
-                Icon(Icons.circle, size: 8, color: colors.amberAccent),
-                const SizedBox(width: 8),
-                Text(
-                  'Needs You · ${snapshot.transferSuggestions.length}',
-                  style: TextStyle(
-                    color: colors.amberAccent,
-                    fontSize: 12,
-                    fontWeight: FontWeight.w700,
-                  ),
-                ),
-              ],
-            ),
-            const SizedBox(height: 8),
-            Text(
-              '${MoneyFormat.formatPaise(suggestion.amountPaise, masked: masked)} Sent To $payee',
-              style: Theme.of(context)
-                  .textTheme
-                  .titleMedium
-                  ?.copyWith(fontWeight: FontWeight.w700),
-            ),
-            const SizedBox(height: 4),
-            Text(
-              'Matching Credit Arrived Across Accounts. Was This A Transfer Rather Than Spending?',
-              style: TextStyle(color: colors.textMuted, fontSize: 13),
-            ),
-            const SizedBox(height: 12),
-            Wrap(
-              spacing: 8,
-              runSpacing: 8,
-              children: [
-                FilledButton(
-                  style: FilledButton.styleFrom(
-                    backgroundColor: colors.pinkAccent,
-                    foregroundColor: colors.onPinkAccent,
-                  ),
-                  onPressed: () async {
-                    await ref.read(workbenchStoreProvider).confirmTransferPair(
-                          debitTransactionId: suggestion.debitTransactionId,
-                          creditTransactionId: suggestion.creditTransactionId,
-                        );
-                    await ref.read(ledgerSnapshotProvider.notifier).refresh();
-                    if (context.mounted) {
-                      WorkbenchFeedback.show(
-                        context,
-                        'Confirmed As Own-Account Transfer',
-                      );
-                    }
-                  },
-                  child: const Text('Transfer'),
-                ),
-                OutlinedButton(
-                  style: OutlinedButton.styleFrom(
-                    backgroundColor: colors.tonalPill,
-                    side: BorderSide.none,
-                  ),
-                  onPressed: debitTxn == null
-                      ? null
-                      : () async {
-                          await ref
-                              .read(workbenchStoreProvider)
-                              .saveTransactionEdit(
-                                updated: debitTxn.copyWith(
-                                  flow: FlowType.spend,
-                                  hasExplicitUserChoice: true,
-                                ),
-                                previous: debitTxn,
-                              );
-                          await ref
-                              .read(ledgerSnapshotProvider.notifier)
-                              .refresh();
-                          if (context.mounted) {
-                            WorkbenchFeedback.show(
-                              context,
-                              'Kept As Spending',
-                            );
-                          }
-                        },
-                  child: const Text('Spending'),
-                ),
-                OutlinedButton(
-                  style: OutlinedButton.styleFrom(
-                    backgroundColor: colors.tonalPill,
-                    side: BorderSide.none,
-                  ),
-                  onPressed: debitTxn == null
-                      ? null
-                      : () async {
-                          await ref
-                              .read(workbenchStoreProvider)
-                              .saveTransactionEdit(
-                                updated: debitTxn.copyWith(
-                                  flow: FlowType.notMe,
-                                  hasExplicitUserChoice: true,
-                                ),
-                                previous: debitTxn,
-                              );
-                          await ref
-                              .read(ledgerSnapshotProvider.notifier)
-                              .refresh();
-                          if (context.mounted) {
-                            WorkbenchFeedback.show(
-                              context,
-                              'Marked As Not Me',
-                            );
-                          }
-                        },
-                  child: const Text('Not Me'),
-                ),
-              ],
-            ),
-          ],
         ),
       ),
     );
@@ -882,8 +789,9 @@ class _TodayScreenState extends ConsumerState<TodayScreen> {
                   const SizedBox(height: 12),
                   TextField(
                     controller: amountCtrl,
-                    keyboardType:
-                        const TextInputType.numberWithOptions(decimal: true),
+                    keyboardType: const TextInputType.numberWithOptions(
+                      decimal: true,
+                    ),
                     decoration: const InputDecoration(
                       labelText: 'Amount (₹)',
                       border: OutlineInputBorder(),
@@ -897,9 +805,13 @@ class _TodayScreenState extends ConsumerState<TodayScreen> {
                       border: OutlineInputBorder(),
                     ),
                     items: FlowType.values
-                        .map((f) => DropdownMenuItem(value: f, child: Text(f.label)))
+                        .map(
+                          (f) =>
+                              DropdownMenuItem(value: f, child: Text(f.label)),
+                        )
                         .toList(),
-                    onChanged: (v) => setState(() => flow = v ?? FlowType.spend),
+                    onChanged: (v) =>
+                        setState(() => flow = v ?? FlowType.spend),
                   ),
                   const SizedBox(height: 12),
                   DropdownButtonFormField<PaymentMethod>(
@@ -909,7 +821,10 @@ class _TodayScreenState extends ConsumerState<TodayScreen> {
                       border: OutlineInputBorder(),
                     ),
                     items: PaymentMethod.values
-                        .map((m) => DropdownMenuItem(value: m, child: Text(m.label)))
+                        .map(
+                          (m) =>
+                              DropdownMenuItem(value: m, child: Text(m.label)),
+                        )
                         .toList(),
                     onChanged: (v) =>
                         setState(() => method = v ?? PaymentMethod.upi),
@@ -953,8 +868,9 @@ class _TodayScreenState extends ConsumerState<TodayScreen> {
 
       final store = ref.read(workbenchStoreProvider);
       final accounts = await store.getAccounts();
-      final targetAccount =
-          accounts.isNotEmpty ? accounts.first.id : 'acct_default_bank';
+      final targetAccount = accounts.isNotEmpty
+          ? accounts.first.id
+          : 'acct_default_bank';
       if (accounts.isEmpty) {
         await store.addOrUpdateAccount(
           const AccountRecord(

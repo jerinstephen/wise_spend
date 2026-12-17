@@ -4,7 +4,6 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../core/money.dart';
 import '../../core/time_utils.dart';
 import '../../core/workbench_theme.dart';
-import '../../domain/models/financial_models.dart';
 import '../../providers/workbench_providers.dart';
 import '../shared/workbench_widgets.dart';
 
@@ -16,10 +15,17 @@ class SetYourPaceScreen extends ConsumerStatefulWidget {
 }
 
 class _SetYourPaceScreenState extends ConsumerState<SetYourPaceScreen> {
+  final _salaryCtrl = TextEditingController();
   DateTime? _selectedPayday;
   int _savingsProtectPaise = 0;
   bool _initializedFromPrefs = false;
   bool _isSaving = false;
+
+  @override
+  void dispose() {
+    _salaryCtrl.dispose();
+    super.dispose();
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -36,6 +42,9 @@ class _SetYourPaceScreenState extends ConsumerState<SetYourPaceScreen> {
           ? WorkbenchTime.toLocal(prefs.nextPaydayAt!, loc)
           : DateTime(now.year, now.month, WorkbenchTime.daysInMonth(now.year, now.month));
       _savingsProtectPaise = prefs.savingsToProtectPaise;
+      if (prefs.monthlySalaryPaise != null && prefs.monthlySalaryPaise! > 0) {
+        _salaryCtrl.text = (prefs.monthlySalaryPaise! / 100).toStringAsFixed(0);
+      }
     }
 
     final payday = _selectedPayday ??
@@ -222,22 +231,7 @@ class _SetYourPaceScreenState extends ConsumerState<SetYourPaceScreen> {
                                     await ref
                                         .read(workbenchStoreProvider)
                                         .saveCommitment(
-                                          CommitmentItem(
-                                            id: item.id,
-                                            title: item.title,
-                                            amountPaise: item.amountPaise,
-                                            dueAt: item.dueAt,
-                                            category: item.category,
-                                            accountId: item.accountId,
-                                            cardAccountId: item.cardAccountId,
-                                            isIncluded: val ?? true,
-                                            matchedTransactionId:
-                                                item.matchedTransactionId,
-                                            isReminderOnly: item.isReminderOnly,
-                                            isEstimate: item.isEstimate,
-                                            isUncertainMatch:
-                                                item.isUncertainMatch,
-                                          ),
+                                          item.copyWith(isIncluded: val ?? true),
                                         );
                                     await ref
                                         .read(ledgerSnapshotProvider.notifier)
@@ -245,6 +239,42 @@ class _SetYourPaceScreenState extends ConsumerState<SetYourPaceScreen> {
                                   },
                                 ),
                               ),
+                          ],
+                        ),
+                      ),
+                    ),
+                    const SizedBox(height: 12),
+                    Card(
+                      child: Padding(
+                        padding: const EdgeInsets.all(16),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            const Text(
+                              'Monthly Salary (Private)',
+                              style: TextStyle(fontWeight: FontWeight.w600),
+                            ),
+                            const SizedBox(height: 4),
+                            Text(
+                              'Used Only To Calculate What You May Have Left This Month. Never Shown On Widgets.',
+                              style: TextStyle(
+                                color: colors.textMuted,
+                                fontSize: 12.5,
+                              ),
+                            ),
+                            const SizedBox(height: 10),
+                            TextField(
+                              controller: _salaryCtrl,
+                              obscureText: true,
+                              keyboardType:
+                                  const TextInputType.numberWithOptions(
+                                decimal: true,
+                              ),
+                              decoration: const InputDecoration(
+                                labelText: 'Monthly Salary (₹, Optional)',
+                                border: OutlineInputBorder(),
+                              ),
+                            ),
                           ],
                         ),
                       ),
@@ -413,6 +443,13 @@ class _SetYourPaceScreenState extends ConsumerState<SetYourPaceScreen> {
       await ref
           .read(preferencesProvider.notifier)
           .setSavingsToProtectPaise(_savingsProtectPaise);
+      final salaryRaw = _salaryCtrl.text.trim();
+      final salaryPaise = salaryRaw.isNotEmpty
+          ? MoneyFormat.parseRupeesToPaise(salaryRaw)
+          : null;
+      await ref
+          .read(preferencesProvider.notifier)
+          .setMonthlySalaryPaise(salaryPaise);
       if (!mounted) return;
       Navigator.of(context).pop();
       WorkbenchFeedback.show(context, 'Daily Pace Plan Saved');
