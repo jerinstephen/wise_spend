@@ -13,6 +13,22 @@ import '../../domain/engines/card_accounts.dart';
 import '../../domain/engines/ledger_isolate_resolver.dart';
 import '../../domain/models/financial_models.dart';
 
+enum MoneyWidgetMode {
+  summary('summary'),
+  cardSummary('card_summary'),
+  cardPayday('card_payday');
+
+  const MoneyWidgetMode(this.storageKey);
+  final String storageKey;
+
+  static MoneyWidgetMode fromStorage(String? value) {
+    return MoneyWidgetMode.values.firstWhere(
+      (e) => e.storageKey == value,
+      orElse: () => MoneyWidgetMode.summary,
+    );
+  }
+}
+
 enum WidgetLimitStatus {
   onTrack('On Track'),
   nearLimit('Near Limit'),
@@ -46,6 +62,13 @@ class MoneyWidgetPayload {
     required this.scopeLabel,
     required this.themeMode,
     required this.updatedAtIso,
+    this.widgetMode = 'summary',
+    this.visibleCardsCount = 0,
+    this.totalCardOutstandingPaise = 0,
+    this.billsRemainingPaise = 0,
+    this.earliestDueDateLabel,
+    this.isEmptyCardState = false,
+    this.isPinLocked = false,
   });
 
   final int widgetId;
@@ -68,30 +91,78 @@ class MoneyWidgetPayload {
   final String scopeLabel;
   final String themeMode;
   final String updatedAtIso;
+  final String widgetMode;
+  final int visibleCardsCount;
+  final int totalCardOutstandingPaise;
+  final int billsRemainingPaise;
+  final String? earliestDueDateLabel;
+  final bool isEmptyCardState;
+  final bool isPinLocked;
 
   /// Serializes safely for native Android/iOS widget rendering.
-  /// When [isMasked] is true (PIN lock or hidden amounts), NO numeric amounts,
+  /// When [isMasked] is true (PIN lock or Widget Hide setting), NO numeric amounts,
   /// progress ratios, limit alerts, or balance alerts are leaked in the payload.
   Map<String, dynamic> toNativeJson() {
     if (isMasked) {
       return {
         'widgetId': widgetId,
         'headerDateLabel': headerDateLabel,
-        'limitStatus': 'Locked',
+        'limitStatus': isPinLocked ? 'Locked' : 'Hidden',
         'todayDisplay': '••••',
-        'todaySplitDisplay': 'Card •••• · UPI ••••',
+        'todaySplitDisplay': 'Balances Hidden',
         'unbilledDisplay': '••••',
         'periodSpendDisplay': '••••',
         'limitDisplay': '••••',
-        'remainingDisplay': 'Unlock To View',
+        'remainingDisplay':
+            isPinLocked ? 'Unlock To View' : 'Amounts Hidden In Widgets',
         'isOverLimit': false,
         'progressRatio': 0.0,
         'billInLabel': '••',
         'bankBalanceDisplay': '••••',
+        'totalOutstandingDisplay': '••••',
+        'billsRemainingDisplay': '••••',
+        'earliestDueDateLabel': '••',
         'lowBalanceAlert': false,
         'isMasked': true,
+        'isPinLocked': isPinLocked,
+        'widgetMode': widgetMode,
+        'visibleCardsCount': visibleCardsCount,
+        'isEmptyCardState': isEmptyCardState,
         'hasSelectedCard': hasSelectedCard,
         'scopeLabel': scopeLabel,
+        'themeMode': themeMode,
+        'updatedAtIso': updatedAtIso,
+      };
+    }
+
+    if (isEmptyCardState) {
+      return {
+        'widgetId': widgetId,
+        'headerDateLabel': headerDateLabel,
+        'limitStatus': 'No Cards',
+        'todayDisplay': '₹0',
+        'todaySplitDisplay': 'No Visible Credit Cards',
+        'unbilledDisplay': '₹0',
+        'periodSpendDisplay': '₹0',
+        'limitDisplay': 'No Cards',
+        'remainingDisplay': 'No Cards / Set Up',
+        'isOverLimit': false,
+        'progressRatio': 0.0,
+        'billInLabel': 'Set Up',
+        'bankBalanceDisplay': bankBalancePaise != null
+            ? MoneyFormat.formatPaise(bankBalancePaise!)
+            : 'Unavailable',
+        'totalOutstandingDisplay': '₹0',
+        'billsRemainingDisplay': '₹0',
+        'earliestDueDateLabel': 'None',
+        'lowBalanceAlert': false,
+        'isMasked': false,
+        'isPinLocked': false,
+        'widgetMode': widgetMode,
+        'visibleCardsCount': 0,
+        'isEmptyCardState': true,
+        'hasSelectedCard': false,
+        'scopeLabel': 'No Cards / Set Up',
         'themeMode': themeMode,
         'updatedAtIso': updatedAtIso,
       };
@@ -133,8 +204,21 @@ class MoneyWidgetPayload {
       'bankBalanceDisplay': bankBalancePaise != null
           ? MoneyFormat.formatPaise(bankBalancePaise!)
           : 'Unavailable',
+      'totalOutstandingDisplay': MoneyFormat.formatPaise(
+        totalCardOutstandingPaise,
+        useTrueMinusForPositive: true,
+      ),
+      'billsRemainingDisplay': MoneyFormat.formatPaise(
+        billsRemainingPaise,
+        useTrueMinusForPositive: true,
+      ),
+      'earliestDueDateLabel': earliestDueDateLabel ?? 'None',
       'lowBalanceAlert': lowBalanceAlert,
       'isMasked': false,
+      'isPinLocked': false,
+      'widgetMode': widgetMode,
+      'visibleCardsCount': visibleCardsCount,
+      'isEmptyCardState': isEmptyCardState,
       'hasSelectedCard': hasSelectedCard,
       'scopeLabel': scopeLabel,
       'themeMode': themeMode,
@@ -157,28 +241,140 @@ class WidgetStateLoader {
     required tz.TZDateTime now,
     required bool isMasked,
     required String themeMode,
+    MoneyWidgetMode mode = MoneyWidgetMode.summary,
+    bool? isPinLocked,
     String? selectedCardAccountId,
     int? monthlyLimitPaise,
     int? statementDayOverride,
     int lowBalanceThresholdPaise = defaultLowBalanceThresholdPaise,
   }) {
-    final cards = accounts
+    final visibleCards = accounts
         .where((a) => a.kind == AccountKind.creditCard && a.isIncluded)
-        .toList(growable: false);
-    final selectedCard = selectedCardAccountId != null
-        ? cards.where((c) => c.id == selectedCardAccountId).firstOrNull
-        : null;
+        .toList()
+      ..sort((a, b) {
+        final instCmp = a.institution
+            .toLowerCase()
+            .compareTo(b.institution.toLowerCase());
+        if (instCmp != 0) return instCmp;
+        return a.last4.compareTo(b.last4);
+      });
 
-    final hasSelectedCard = selectedCardAccountId == null
-        ? cards.isNotEmpty
-        : selectedCard != null;
+    final visibleDetails = snapshot.cardDetails
+        .where((d) => d.card.isIncluded)
+        .toList(growable: false);
+
+    final selectedCard = selectedCardAccountId != null
+        ? visibleCards.where((c) => c.id == selectedCardAccountId).firstOrNull
+        : null;
 
     final int periodSpendPaise;
     final int unbilledCardSpendPaise;
     final StatementCycleWindow billCycleWindow;
     final String scopeLabel;
+    final bool hasSelectedCard;
+    var totalOutstandingPaise = 0;
+    var billsRemainingPaise = 0;
+    String? earliestDueDateLabel;
+    var isEmptyCardState = false;
 
-    if (selectedCard != null) {
+    if (mode == MoneyWidgetMode.cardSummary) {
+      if (visibleCards.isEmpty) {
+        hasSelectedCard = false;
+        isEmptyCardState = true;
+        scopeLabel = 'No Cards / Set Up';
+        periodSpendPaise = 0;
+        unbilledCardSpendPaise = 0;
+        billCycleWindow = CardAccounts.nearestCycleWindow(
+          cardSnapshots: const [],
+          asOf: now,
+          overrideCloseDay: statementDayOverride,
+        );
+      } else {
+        hasSelectedCard = true;
+        scopeLabel = '${visibleCards.length} Visible Cards';
+        var cycleSpendSum = 0;
+        DateTime? earliestDue;
+        for (final d in visibleDetails) {
+          cycleSpendSum += d.unbilledChargesPaise;
+          totalOutstandingPaise += d.totalOutstandingPaise;
+          billsRemainingPaise += d.statementRemainingPaise;
+          final due = d.latestStatement?.dueDate ??
+              d.cycleWindow.nextCloseDate.add(const Duration(days: 18)).toUtc();
+          if (earliestDue == null || due.isBefore(earliestDue)) {
+            earliestDue = due;
+          }
+        }
+        if (visibleDetails.isEmpty) {
+          final snaps = CardAccounts.evaluateCards(
+            accounts: visibleCards,
+            transactions: transactions,
+            asOf: now,
+          );
+          for (final s in snaps) {
+            cycleSpendSum += s.unbilledChargesPaise;
+          }
+          billCycleWindow = CardAccounts.nearestCycleWindow(
+            cardSnapshots: snaps,
+            asOf: now,
+            overrideCloseDay: statementDayOverride,
+          );
+        } else {
+          billCycleWindow = CardAccounts.nearestCycleWindow(
+            cardSnapshots: snapshot.cardSnapshots,
+            asOf: now,
+            overrideCloseDay: statementDayOverride,
+          );
+        }
+        if (earliestDue != null) {
+          final localDue = WorkbenchTime.toLocal(earliestDue, now.location);
+          earliestDueDateLabel = '${localDue.day}/${localDue.month}';
+        }
+        unbilledCardSpendPaise = cycleSpendSum;
+        periodSpendPaise = totalOutstandingPaise > 0
+            ? totalOutstandingPaise
+            : cycleSpendSum;
+      }
+    } else if (mode == MoneyWidgetMode.cardPayday) {
+      final targetCard = selectedCard ?? visibleCards.firstOrNull;
+      if (targetCard == null) {
+        hasSelectedCard = false;
+        isEmptyCardState = true;
+        scopeLabel = 'No Cards / Set Up';
+        periodSpendPaise = 0;
+        unbilledCardSpendPaise = 0;
+        billCycleWindow = CardAccounts.nearestCycleWindow(
+          cardSnapshots: const [],
+          asOf: now,
+          overrideCloseDay: statementDayOverride,
+        );
+      } else {
+        hasSelectedCard = true;
+        scopeLabel = '${targetCard.name} ••${targetCard.last4}';
+        final cardSnap = CardAccounts.evaluateCards(
+          accounts: [targetCard],
+          transactions: transactions,
+          asOf: now,
+          statementDayOverrides: statementDayOverride != null
+              ? {targetCard.id: statementDayOverride}
+              : null,
+        ).first;
+        final detail = visibleDetails
+            .where((d) => d.card.id == targetCard.id)
+            .firstOrNull;
+        unbilledCardSpendPaise = cardSnap.unbilledChargesPaise;
+        periodSpendPaise = cardSnap.unbilledChargesPaise;
+        totalOutstandingPaise = detail?.totalOutstandingPaise ?? 0;
+        billsRemainingPaise = detail?.statementRemainingPaise ?? 0;
+        billCycleWindow = cardSnap.cycleWindow;
+        final due = detail?.latestStatement?.dueDate ??
+            cardSnap.cycleWindow.nextCloseDate
+                .add(const Duration(days: 18))
+                .toUtc();
+        final localDue = WorkbenchTime.toLocal(due, now.location);
+        earliestDueDateLabel = '${localDue.day}/${localDue.month}';
+      }
+    } else if (selectedCard != null) {
+      hasSelectedCard = true;
       scopeLabel = selectedCard.name;
       final cardSnap = CardAccounts.evaluateCards(
         accounts: [selectedCard],
@@ -188,10 +384,16 @@ class WidgetStateLoader {
             ? {selectedCard.id: statementDayOverride}
             : null,
       ).first;
+      final detail = visibleDetails
+          .where((d) => d.card.id == selectedCard.id)
+          .firstOrNull;
       periodSpendPaise = cardSnap.unbilledChargesPaise;
       unbilledCardSpendPaise = cardSnap.unbilledChargesPaise;
+      totalOutstandingPaise = detail?.totalOutstandingPaise ?? 0;
+      billsRemainingPaise = detail?.statementRemainingPaise ?? 0;
       billCycleWindow = cardSnap.cycleWindow;
     } else {
+      hasSelectedCard = visibleCards.isNotEmpty;
       scopeLabel = 'All Cards';
       final monthStart =
           WorkbenchTime.startOfMonth(now.location, now.year, now.month);
@@ -212,6 +414,14 @@ class WidgetStateLoader {
       unbilledCardSpendPaise = snapshot.cardSnapshots.fold<int>(
         0,
         (sum, s) => sum + s.unbilledChargesPaise,
+      );
+      totalOutstandingPaise = visibleDetails.fold<int>(
+        0,
+        (sum, d) => sum + d.totalOutstandingPaise,
+      );
+      billsRemainingPaise = visibleDetails.fold<int>(
+        0,
+        (sum, d) => sum + d.statementRemainingPaise,
       );
       billCycleWindow = CardAccounts.nearestCycleWindow(
         cardSnapshots: snapshot.cardSnapshots,
@@ -296,6 +506,13 @@ class WidgetStateLoader {
       scopeLabel: scopeLabel,
       themeMode: themeMode,
       updatedAtIso: now.toUtc().toIso8601String(),
+      widgetMode: mode.storageKey,
+      visibleCardsCount: visibleCards.length,
+      totalCardOutstandingPaise: totalOutstandingPaise,
+      billsRemainingPaise: billsRemainingPaise,
+      earliestDueDateLabel: earliestDueDateLabel,
+      isEmptyCardState: isEmptyCardState,
+      isPinLocked: isPinLocked ?? isMasked,
     );
   }
 }
@@ -351,6 +568,7 @@ class WidgetUpdater {
     required List<WidgetPlacementRow> placements,
     required tz.TZDateTime now,
     required bool isMasked,
+    bool isPinLocked = false,
     required String themeMode,
     required int defaultMonthlyLimitPaise,
   }) async {
@@ -363,6 +581,7 @@ class WidgetUpdater {
               statementDayOverride: null,
               lowBalanceThresholdPaise:
                   WidgetStateLoader.defaultLowBalanceThresholdPaise,
+              widgetMode: MoneyWidgetMode.summary.storageKey,
               ownerToken: 'default',
               updatedAt: now.toUtc(),
             ),
@@ -377,6 +596,8 @@ class WidgetUpdater {
         transactions: snapshot.resolvedTransactions,
         now: now,
         isMasked: isMasked,
+        isPinLocked: isPinLocked,
+        mode: MoneyWidgetMode.fromStorage(p.widgetMode),
         themeMode: themeMode,
         selectedCardAccountId: p.cardAccountId,
         monthlyLimitPaise: p.monthlyLimitPaise ?? defaultMonthlyLimitPaise,

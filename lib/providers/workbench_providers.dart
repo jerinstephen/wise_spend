@@ -1,7 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
-import 'dart:isolate';
 
 import 'package:clock/clock.dart';
 import 'package:flutter/foundation.dart';
@@ -146,6 +145,15 @@ class PreferencesNotifier extends AsyncNotifier<WorkbenchPreferences> {
     await _refreshWidget();
   }
 
+  Future<void> toggleWidgetAmountsHidden(bool hidden) async {
+    await ref
+        .read(workbenchStoreProvider)
+        .setPreference('widgetAmountsHidden', hidden.toString());
+    ref.invalidateSelf();
+    await future;
+    await _refreshWidget();
+  }
+
   Future<void> setMonthlyLimitPaise(int limitPaise) async {
     await ref
         .read(workbenchStoreProvider)
@@ -195,6 +203,38 @@ class PreferencesNotifier extends AsyncNotifier<WorkbenchPreferences> {
         .setPreference('nextPaydayAt', date?.toUtc().toIso8601String() ?? '');
     ref.invalidateSelf();
     await future;
+    await ref.read(ledgerSnapshotProvider.notifier).refresh();
+  }
+
+  Future<void> setSavingsToProtectPaise(int paise) async {
+    await ref
+        .read(workbenchStoreProvider)
+        .setPreference('savingsToProtectPaise', paise.toString());
+    ref.invalidateSelf();
+    await future;
+    await ref.read(ledgerSnapshotProvider.notifier).refresh();
+  }
+
+  Future<void> addCustomCategory(String category) async {
+    final trimmed = category.trim();
+    if (trimmed.isEmpty) return;
+    final current = List<String>.from((await future).customCategories);
+    if (!current.contains(trimmed)) {
+      current.add(trimmed);
+      await ref
+          .read(workbenchStoreProvider)
+          .setPreference('customCategoriesJson', jsonEncode(current));
+      ref.invalidateSelf();
+      await future;
+    }
+  }
+
+  Future<void> setAutoLabelObvious(bool enabled) async {
+    await ref
+        .read(workbenchStoreProvider)
+        .setPreference('autoLabelObvious', enabled.toString());
+    ref.invalidateSelf();
+    await future;
   }
 
   Future<void> setCategoryBudget(String category, int limitPaise) async {
@@ -238,13 +278,14 @@ class PreferencesNotifier extends AsyncNotifier<WorkbenchPreferences> {
     final placements = await store.getWidgetPlacements();
     final loc = WorkbenchTime.istLocation();
     final now = WorkbenchTime.now(loc, ref.read(clockProvider));
-    final isMasked = prefs.amountsHidden || prefs.pinEnabled;
+    final isMasked = prefs.widgetAmountsHidden || prefs.pinEnabled;
     await ref.read(widgetUpdaterProvider).refreshAll(
           snapshot: snapshot,
           accounts: accounts,
           placements: placements,
           now: now,
           isMasked: isMasked,
+          isPinLocked: prefs.pinEnabled,
           themeMode: prefs.themeName,
           defaultMonthlyLimitPaise: prefs.monthlyLimitPaise,
         );
@@ -314,13 +355,14 @@ class LedgerSnapshotNotifier extends AsyncNotifier<LedgerResolutionSnapshot> {
       final placements = await store.getWidgetPlacements();
       final loc = WorkbenchTime.istLocation();
       final now = WorkbenchTime.now(loc, ref.read(clockProvider));
-      final isMasked = prefs.amountsHidden || prefs.pinEnabled;
+      final isMasked = prefs.widgetAmountsHidden || prefs.pinEnabled;
       await ref.read(widgetUpdaterProvider).refreshAll(
             snapshot: snapshot,
             accounts: accounts,
             placements: placements,
             now: now,
             isMasked: isMasked,
+            isPinLocked: prefs.pinEnabled,
             themeMode: prefs.themeName,
             defaultMonthlyLimitPaise: prefs.monthlyLimitPaise,
           );
@@ -597,10 +639,11 @@ class SmsSyncController extends Notifier<SmsSyncState> {
     }
 
     final parsed = useIsolate
-        ? await Isolate.run(
-            () => _parseBatch(rawMessages, accounts),
+        ? await LedgerIsolateResolver.parseSmsBatchInBackground(
+            rawMessages,
+            accounts,
           )
-        : _parseBatch(rawMessages, accounts);
+        : LedgerIsolateResolver.parseSmsBatchSync(rawMessages, accounts);
 
     final importedCount = await store.ingestParsedResults(parsed);
     if (newestMs > sinceMs) {
@@ -654,23 +697,6 @@ class SmsSyncController extends Notifier<SmsSyncState> {
       },
       onError: (_) {},
     );
-  }
-
-  static List<ParsedSmsResult> _parseBatch(
-    List<Map<String, dynamic>> rawMessages,
-    List<AccountRecord> accounts,
-  ) {
-    return rawMessages.asMap().entries.map((entry) {
-      final msg = entry.value;
-      final millis = (msg['date'] as num?)?.toInt() ?? 0;
-      return SmsTransactionParser.parseSms(
-        id: 'inbox_${entry.key}_$millis',
-        sender: (msg['address'] ?? 'BANK').toString(),
-        body: (msg['body'] ?? '').toString(),
-        receivedAt: DateTime.fromMillisecondsSinceEpoch(millis, isUtc: true),
-        knownAccounts: accounts,
-      );
-    }).toList(growable: false);
   }
 }
 

@@ -10,20 +10,38 @@ class ParsedSmsResult {
     this.transaction,
     this.balanceObservation,
     this.discoveredAccount,
+    this.discoveredStatement,
   });
 
   final SourceArchiveRecord archive;
   final FinancialTransaction? transaction;
   final BalanceObservation? balanceObservation;
   final AccountRecord? discoveredAccount;
+  final CardStatement? discoveredStatement;
 }
 
 /// Pure Dart parser for Indian bank/UPI/card SMS, CSV rows, and XML backups.
 class SmsTransactionParser {
   const SmsTransactionParser._();
 
+  static const List<String> recognizedBanks = [
+    'HDFC',
+    'KOTAK',
+    'SBI',
+    'ICICI',
+    'AXIS',
+  ];
+
   static final RegExp _amountRegex = RegExp(
     r'(?:rs\.?|inr|₹)\s*([0-9][0-9,]*(?:\.[0-9]{1,2})?)',
+    caseSensitive: false,
+  );
+  static final RegExp _hdfcDailyBalRegex = RegExp(
+    r'available\s*balance\b.*?\bas\s+on\b.*?(?:rs\.?|inr|₹)\s*([0-9][0-9,]*(?:\.[0-9]{1,2})?)',
+    caseSensitive: false,
+  );
+  static final RegExp _hdfcDailyBalAltRegex = RegExp(
+    r'available\s*balance\b[^0-9]*(?:rs\.?|inr|₹)\s*([0-9][0-9,]*(?:\.[0-9]{1,2})?).*?\bas\s+on\b',
     caseSensitive: false,
   );
   static final RegExp _avlBalRegex = RegExp(
@@ -31,15 +49,43 @@ class SmsTransactionParser {
     caseSensitive: false,
   );
   static final RegExp _avlLimitRegex = RegExp(
-    r'(?:avl\.?\s*(?:cr\.?\s*)?limit|available\s*(?:credit\s*)?limit)\s*[:\-]?\s*(?:rs\.?|inr|₹)\s*([0-9][0-9,]*(?:\.[0-9]{1,2})?)',
+    r'(?:avl\.?\s*(?:cr\.?\s*)?limit|available\s*(?:credit\s*)?(?:limit|balance))\s*[:\-]?\s*(?:rs\.?|inr|₹)\s*([0-9][0-9,]*(?:\.[0-9]{1,2})?)',
     caseSensitive: false,
   );
-  static final RegExp _acctLast4Regex = RegExp(
-    r'(?:a/c|acct|account|card|xx+|x{2,})\s*(?:no\.?|ending|with)?\s*[xX\*]*([0-9]{4})',
+  static final RegExp _reportedOutstandingRegex = RegExp(
+    r'(?:total|current)\s*(?:card\s*)?outstanding\b[^.\n]*?(?:rs\.?|inr|₹)\s*([0-9][0-9,]*(?:\.[0-9]{1,2})?)',
+    caseSensitive: false,
+  );
+  static final RegExp _statementAmountRegex = RegExp(
+    r'(?:statement\s*(?:amount|balance|due)|bill\s*(?:amount|due)|total\s*(?:amount\s*)?due)\b[^.\n]*?(?:rs\.?|inr|₹)\s*([0-9][0-9,]*(?:\.[0-9]{1,2})?)',
+    caseSensitive: false,
+  );
+  static final RegExp _minDueRegex = RegExp(
+    r'(?:min(?:imum)?\s*(?:amount\s*)?due)\s*(?:is)?\s*[:\-]?\s*(?:rs\.?|inr|₹)\s*([0-9][0-9,]*(?:\.[0-9]{1,2})?)',
+    caseSensitive: false,
+  );
+  static final RegExp _bankAcctLast4Regex = RegExp(
+    r'(?:\b(?:a/c|acct|account|sb\s*a/c|ca\s*a/c)\b)\s*(?:no\.?|ending|with)?\s*[xX\*]*([0-9]{4})\b',
+    caseSensitive: false,
+  );
+  static final RegExp _cardLast4Regex = RegExp(
+    r'(?:\b(?:credit\s*card|card)\b)\s*(?:no\.?|ending|with)?\s*[xX\*]*([0-9]{4})\b',
+    caseSensitive: false,
+  );
+  static final RegExp _genericXxLast4Regex = RegExp(
+    r'\b[xX\*]{2,}([0-9]{4})\b',
+    caseSensitive: false,
+  );
+  static final RegExp _refRegex = RegExp(
+    r'(?:\b(?:utr|rrn|ref(?:\.|erence)?(?:\s*no\.?)?|txn\s*(?:id|no\.?))\b)\s*[:#\-]?\s*([A-Z0-9]{6,24})',
+    caseSensitive: false,
+  );
+  static final RegExp _effectiveDateRegex = RegExp(
+    r'(?:\bas\s+on\b|\bon\b|\bdated\b)\s+([0-9]{1,2})[\-/]([0-9]{1,2}|[A-Za-z]{3})[\-/]([0-9]{2,4})',
     caseSensitive: false,
   );
   static final RegExp _payeeRegex = RegExp(
-    r'(?:\bat\b|\bto\b|\btowards\b|\binfo\b[:\-]?)\s+([A-Za-z0-9@._&\-\s]{2,36}?)(?=\s+(?:on|via|ref|upi|avl|bal|not|if)\b|[.,](?:\s|$)|$)',
+    r'(?:\bat\b|\bto\b|\btowards\b|\binfo\b[:\-]?)\s+([A-Za-z0-9@._&\-\s]{2,36}?)(?=\s+(?:on|via|ref|utr|rrn|upi|avl|bal|not|if)\b|[.,](?:\s|$)|$)',
     caseSensitive: false,
   );
 
@@ -51,6 +97,83 @@ class SmsTransactionParser {
     final normalized =
         '${sender.trim().toLowerCase()}|${body.trim().replaceAll(RegExp(r'\s+'), ' ').toLowerCase()}|${receivedAt.toUtc().millisecondsSinceEpoch ~/ 60000}';
     return sha256.convert(utf8.encode(normalized)).toString();
+  }
+
+  /// Detects one of the five recognized banks (`HDFC`, `KOTAK`, `SBI`, `ICICI`, `AXIS`).
+  static String? detectRecognizedBank(String sender, String body) {
+    final haystack = '${sender.toUpperCase()} ${body.toUpperCase()}';
+    if (haystack.contains('HDFC')) return 'HDFC';
+    if (haystack.contains('KOTAK')) return 'KOTAK';
+    if (haystack.contains('SBI') || haystack.contains('STATE BANK')) return 'SBI';
+    if (haystack.contains('ICICI')) return 'ICICI';
+    if (haystack.contains('AXIS')) return 'AXIS';
+    return null;
+  }
+
+  static bool isIgnoredMessage(String body) {
+    final lower = body.toLowerCase();
+    // Ignore OTPs
+    if (RegExp(r'\botp\b').hasMatch(lower) ||
+        lower.contains('one time password') ||
+        lower.contains('verification code')) {
+      return true;
+    }
+    // Ignore toll / FASTag alerts
+    if (lower.contains('fastag') ||
+        lower.contains('nhai') ||
+        RegExp(r'\btoll\b').hasMatch(lower)) {
+      return true;
+    }
+    // Ignore expected / future credit notices
+    if (lower.contains('will be credited') ||
+        lower.contains('expected to be credited') ||
+        lower.contains('likely to be credited') ||
+        lower.contains('expected credit') ||
+        lower.contains('expected refund')) {
+      return true;
+    }
+    return false;
+  }
+
+  static DateTime parseEffectiveDate(String body, DateTime fallback) {
+    final match = _effectiveDateRegex.firstMatch(body);
+    if (match == null) return fallback;
+    final day = int.tryParse(match.group(1)!);
+    final monthRaw = match.group(2)!;
+    var year = int.tryParse(match.group(3)!);
+    if (day == null || year == null) return fallback;
+    if (year < 100) year += 2000;
+
+    int? month = int.tryParse(monthRaw);
+    if (month == null) {
+      const monthMap = {
+        'jan': 1,
+        'feb': 2,
+        'mar': 3,
+        'apr': 4,
+        'may': 5,
+        'jun': 6,
+        'jul': 7,
+        'aug': 8,
+        'sep': 9,
+        'oct': 10,
+        'nov': 11,
+        'dec': 12,
+      };
+      month = monthMap[monthRaw.toLowerCase()];
+    }
+    if (month == null || month < 1 || month > 12 || day < 1 || day > 31) {
+      return fallback;
+    }
+    // Preserve receipt time-of-day when SMS only specifies calendar date.
+    return DateTime.utc(
+      year,
+      month,
+      day,
+      fallback.toUtc().hour,
+      fallback.toUtc().minute,
+      fallback.toUtc().second,
+    );
   }
 
   static ParsedSmsResult parseSms({
@@ -74,28 +197,80 @@ class SmsTransactionParser {
       fingerprint: fp,
     );
 
+    final bank = detectRecognizedBank(sender, body);
+    if (bank == null || isIgnoredMessage(body)) {
+      return ParsedSmsResult(archive: archive);
+    }
+
     final lower = body.toLowerCase();
-    final last4 = _acctLast4Regex.firstMatch(body)?.group(1);
-    final isCreditCardText =
-        lower.contains('credit card') || lower.contains('card ending');
-    final matchedAccount = _matchAccount(last4, body, knownAccounts);
+    final effectiveAt = parseEffectiveDate(body, receivedAt);
+    final referenceNumber = _refRegex.firstMatch(body)?.group(1)?.toUpperCase();
 
-    final avlBalMatch = _avlBalRegex.firstMatch(body);
+    final isDebitCardOnly =
+        lower.contains('debit card') && !lower.contains('credit card');
+    final isCreditCardText = !isDebitCardOnly &&
+        (lower.contains('credit card') ||
+            lower.contains('cc ending') ||
+            lower.contains('available credit') ||
+            lower.contains('avl cr limit') ||
+            lower.contains('total outstanding') ||
+            lower.contains('current outstanding') ||
+            lower.contains('statement amount') ||
+            lower.contains('total amount due') ||
+            lower.contains('total due'));
+
+    // Extract bank account last4 strictly avoiding card/loan numbers
+    var bankLast4 = _bankAcctLast4Regex.firstMatch(body)?.group(1);
+    final cardLast4 = _cardLast4Regex.firstMatch(body)?.group(1) ??
+        (isCreditCardText ? _genericXxLast4Regex.firstMatch(body)?.group(1) : null);
+
+    if (bankLast4 == null && !isCreditCardText && !lower.contains('loan')) {
+      bankLast4 = _genericXxLast4Regex.firstMatch(body)?.group(1);
+    }
+
+    final relevantLast4 = isCreditCardText ? cardLast4 : bankLast4;
+    final matchedAccount = _matchAccount(
+      last4: relevantLast4,
+      bank: bank,
+      isCreditCard: isCreditCardText,
+      accounts: knownAccounts,
+    );
+
+    // Balance & Credit Card Limit / Outstanding extraction
+    int? bankBalPaise;
+    if (!isCreditCardText || bankLast4 != null) {
+      final hdfcDailyMatch = _hdfcDailyBalRegex.firstMatch(body) ??
+          _hdfcDailyBalAltRegex.firstMatch(body);
+      final avlBalMatch = hdfcDailyMatch ??
+          (!lower.contains('available credit') ? _avlBalRegex.firstMatch(body) : null);
+      if (avlBalMatch != null && !lower.contains('credit limit')) {
+        bankBalPaise = MoneyFormat.parseRupeesToPaise(avlBalMatch.group(1)!);
+      }
+    }
+
     final avlLimitMatch = _avlLimitRegex.firstMatch(body);
-
-    final balPaise = avlBalMatch != null
-        ? MoneyFormat.parseRupeesToPaise(avlBalMatch.group(1)!)
-        : null;
-    final limitPaise = avlLimitMatch != null
+    final availCreditPaise = avlLimitMatch != null
         ? MoneyFormat.parseRupeesToPaise(avlLimitMatch.group(1)!)
         : null;
 
-    // Extract primary transaction amount (first monetary mention before Avl Bal if any).
-    final amountMatch = _amountRegex.firstMatch(body);
-    final amountPaise = amountMatch != null
-        ? MoneyFormat.parseRupeesToPaise(amountMatch.group(1)!)
+    final outMatch = _reportedOutstandingRegex.firstMatch(body);
+    final reportedOutstandingPaise = outMatch != null
+        ? MoneyFormat.parseRupeesToPaise(outMatch.group(1)!)
         : null;
 
+    final stmtMatch = _statementAmountRegex.firstMatch(body);
+    final stmtAmountPaise = stmtMatch != null
+        ? MoneyFormat.parseRupeesToPaise(stmtMatch.group(1)!)
+        : null;
+    final minDueMatch = _minDueRegex.firstMatch(body);
+    final minDuePaise = minDueMatch != null
+        ? (MoneyFormat.parseRupeesToPaise(minDueMatch.group(1)!) ?? 0)
+        : 0;
+    final isEmiOffer = lower.contains('emi') ||
+        lower.contains('split pay') ||
+        lower.contains('convert to emi');
+
+    // Primary transaction action
     final isDebit = lower.contains('debited') ||
         lower.contains('spent') ||
         lower.contains('paid') ||
@@ -108,60 +283,101 @@ class SmsTransactionParser {
         lower.contains('deposited') ||
         lower.contains('refund');
 
-    final hasFinancialSignal = balPaise != null ||
-        limitPaise != null ||
-        ((amountPaise != null && amountPaise > 0) && (isDebit || isCredit));
+    final amountMatch = _amountRegex.firstMatch(body);
+    final amountPaise = amountMatch != null
+        ? MoneyFormat.parseRupeesToPaise(amountMatch.group(1)!)
+        : null;
+
+    final hasTxnSignal =
+        (amountPaise != null && amountPaise > 0) && (isDebit || isCredit);
+    final hasAnySignal = bankBalPaise != null ||
+        availCreditPaise != null ||
+        reportedOutstandingPaise != null ||
+        stmtAmountPaise != null ||
+        hasTxnSignal;
 
     AccountRecord? discoveredAccount;
     AccountRecord? targetAccount = matchedAccount;
-    if (targetAccount == null && hasFinancialSignal) {
-      final cleanInst = sender.replaceAll(RegExp(r'^[A-Z]{2}-'), '').trim();
-      final inst = cleanInst.isEmpty ? 'Bank' : cleanInst;
-      final acctLast4 = last4 ?? '0000';
+    if (targetAccount == null && hasAnySignal) {
+      final acctLast4 = relevantLast4 ?? '0000';
       final kind =
           isCreditCardText ? AccountKind.creditCard : AccountKind.bank;
       discoveredAccount = AccountRecord(
-        id: isCreditCardText ? 'acct_card_$acctLast4' : 'acct_bank_$acctLast4',
-        name: '$inst ${isCreditCardText ? 'Card' : 'Bank'}',
-        institution: inst,
+        id: isCreditCardText
+            ? 'acct_card_${bank.toLowerCase()}_$acctLast4'
+            : 'acct_bank_${bank.toLowerCase()}_$acctLast4',
+        name: '$bank ${isCreditCardText ? 'Card' : 'Bank'}',
+        institution: bank,
         last4: acctLast4,
         kind: kind,
+        statementCloseDay: isCreditCardText ? 0 : 19,
       );
       targetAccount = discoveredAccount;
     }
 
+    // Build BalanceObservation:
+    // - Bank balance observation ONLY if non-card message or bank account last4 present
+    // - Card observation if available credit or reported outstanding present
     BalanceObservation? obs;
-    if ((balPaise != null || limitPaise != null) && targetAccount != null) {
+    final shouldEmitBankObs =
+        bankBalPaise != null && (!isCreditCardText || bankLast4 != null);
+    final shouldEmitCardObs =
+        isCreditCardText &&
+        (availCreditPaise != null || reportedOutstandingPaise != null);
+
+    if ((shouldEmitBankObs || shouldEmitCardObs) && targetAccount != null) {
       obs = BalanceObservation(
         id: 'obs_$id',
         accountId: targetAccount.id,
-        observedAt: receivedAt,
-        balancePaise: balPaise ?? 0,
-        availableCreditPaise: limitPaise,
+        observedAt: effectiveAt,
+        balancePaise: shouldEmitBankObs ? bankBalPaise : 0,
+        availableCreditPaise: availCreditPaise,
+        reportedOutstandingPaise: reportedOutstandingPaise,
         sourceId: archive.id,
-        isValid: balPaise != null || limitPaise != null,
+        isValid: true,
       );
     }
 
-    if (amountPaise == null || amountPaise <= 0) {
+    CardStatement? discoveredStatement;
+    if (isCreditCardText &&
+        stmtAmountPaise != null &&
+        targetAccount != null) {
+      discoveredStatement = CardStatement(
+        id: 'stmt_${targetAccount.id}_${effectiveAt.millisecondsSinceEpoch}',
+        cardAccountId: targetAccount.id,
+        cycleStart: effectiveAt.subtract(const Duration(days: 30)),
+        cycleClose: effectiveAt,
+        dueDate: effectiveAt.add(const Duration(days: 18)),
+        statementBalancePaise: stmtAmountPaise,
+        minimumDuePaise: minDuePaise,
+        isEmiOffer: isEmiOffer,
+      );
+    }
+
+    // Don't fabricate a spend/income transaction from statement/limit/outstanding alerts
+    final isStatementOrLimitNoticeOnly = (stmtAmountPaise != null ||
+            reportedOutstandingPaise != null ||
+            availCreditPaise != null) &&
+        !lower.contains('spent') &&
+        !lower.contains('debited') &&
+        !lower.contains('credited') &&
+        !lower.contains('refund') &&
+        !lower.contains('received') &&
+        !lower.contains('payment received');
+
+    if (!hasTxnSignal || isStatementOrLimitNoticeOnly) {
       return ParsedSmsResult(
         archive: archive,
         balanceObservation: obs,
         discoveredAccount: discoveredAccount,
-      );
-    }
-
-    if (!isDebit && !isCredit) {
-      return ParsedSmsResult(
-        archive: archive,
-        balanceObservation: obs,
-        discoveredAccount: discoveredAccount,
+        discoveredStatement: discoveredStatement,
       );
     }
 
     final resolvedCard = isCreditCardText ||
         targetAccount?.kind == AccountKind.creditCard;
-    final isUpiText = lower.contains('upi') || lower.contains('vpa') || lower.contains('@');
+    final isUpiText =
+        lower.contains('upi') || lower.contains('vpa') || lower.contains('@');
     final isCardFundedUpi = resolvedCard && isUpiText;
 
     final PaymentMethod method;
@@ -180,10 +396,13 @@ class SmsTransactionParser {
       method = PaymentMethod.other;
     }
 
-    final isCardRepayment = isDebit &&
-        (lower.contains('card bill') ||
-            lower.contains('credit card payment') ||
-            lower.contains('cc payment'));
+    final isCardRepayment = (isDebit &&
+            (lower.contains('card bill') ||
+                lower.contains('credit card payment') ||
+                lower.contains('cc payment'))) ||
+        (resolvedCard &&
+            isCredit &&
+            (lower.contains('payment') || lower.contains('received towards')));
 
     final FlowType flow;
     if (isCardRepayment) {
@@ -203,13 +422,14 @@ class SmsTransactionParser {
       accountId: targetAccount?.id ?? 'acct_default_bank',
       flow: flow,
       amountPaise: amountPaise,
-      isDebit: isDebit,
+      isDebit: isCardRepayment ? !resolvedCard : isDebit,
       paymentMethod: method,
       isCardFundedUpi: isCardFundedUpi,
       category: category,
       payee: payee,
-      effectiveAt: receivedAt,
+      effectiveAt: effectiveAt,
       sourceRecordId: archive.id,
+      referenceNumber: referenceNumber,
     );
 
     return ParsedSmsResult(
@@ -217,6 +437,7 @@ class SmsTransactionParser {
       transaction: txn,
       balanceObservation: obs,
       discoveredAccount: discoveredAccount,
+      discoveredStatement: discoveredStatement,
     );
   }
 
@@ -303,7 +524,7 @@ class SmsTransactionParser {
     return results;
   }
 
-  /// Parses XML SMS Backup & Restore (`<sms .../>`) or `<transaction .../>` documents.
+  /// Parses XML SMS Backup & Restore (`<sms .../>`) documents.
   static List<ParsedSmsResult> parseXml({
     required String xmlText,
     required List<AccountRecord> knownAccounts,
@@ -334,27 +555,35 @@ class SmsTransactionParser {
     return results;
   }
 
-  static AccountRecord? _matchAccount(
-    String? last4,
-    String body,
-    List<AccountRecord> accounts,
-  ) {
+  static AccountRecord? _matchAccount({
+    required String? last4,
+    required String bank,
+    required bool isCreditCard,
+    required List<AccountRecord> accounts,
+  }) {
+    final targetKind = isCreditCard ? AccountKind.creditCard : AccountKind.bank;
     if (accounts.isEmpty) return null;
+
     if (last4 != null) {
       for (final a in accounts) {
-        if (a.last4 == last4) return a;
+        if (a.kind == targetKind &&
+            a.last4 == last4 &&
+            a.institution.toUpperCase().contains(bank)) {
+          return a;
+        }
+      }
+      for (final a in accounts) {
+        if (a.kind == targetKind && a.last4 == last4) return a;
+      }
+      return null;
+    }
+
+    for (final a in accounts) {
+      if (a.kind == targetKind && a.institution.toUpperCase().contains(bank)) {
+        return a;
       }
     }
-    final lower = body.toLowerCase();
-    for (final a in accounts) {
-      if (lower.contains(a.institution.toLowerCase())) return a;
-    }
-    final isCard = lower.contains('credit card') || lower.contains('card ending');
-    for (final a in accounts) {
-      if (isCard && a.kind == AccountKind.creditCard) return a;
-      if (!isCard && a.kind == AccountKind.bank) return a;
-    }
-    return accounts.first;
+    return null;
   }
 
   static String _extractPayee(String body, String fallbackSender) {

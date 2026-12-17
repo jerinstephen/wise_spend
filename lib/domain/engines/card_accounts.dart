@@ -72,10 +72,11 @@ class CardAccounts {
         }
 
         if (txn.flow == FlowType.spend &&
+            !txn.transferHoldActive &&
             (txn.paymentMethod == PaymentMethod.creditCard ||
                 txn.isCardFundedUpi)) {
-          // Unbilled card charge (gross charge minus card refund adjustment).
-          final netCharge = txn.amountPaise - txn.refundAdjustmentPaise;
+          // Unbilled card charge (gross/personal charge minus card refund adjustment).
+          final netCharge = txn.effectivePersonalAmountPaise;
           if (netCharge > 0) {
             unbilled += netCharge;
           }

@@ -10,6 +10,8 @@ import 'package:wise_spend/core/time_utils.dart';
 import 'package:wise_spend/data/database/workbench_database.dart';
 import 'package:wise_spend/data/repositories/workbench_store.dart';
 import 'package:wise_spend/data/security/security_service.dart';
+import 'package:wise_spend/domain/engines/category_batch_planner.dart';
+import 'package:wise_spend/domain/engines/ledger_isolate_resolver.dart';
 import 'package:wise_spend/domain/models/financial_models.dart';
 import 'package:wise_spend/domain/parsers/sms_transaction_parser.dart';
 import 'package:wise_spend/main.dart';
@@ -268,21 +270,26 @@ void main() {
       );
 
       await _pumpUntil(tester, find.text('Mindful Spending'));
+      await tester.ensureVisible(find.text('Mindful Spending'));
+      await tester.pump();
       await tester.tap(find.text('Mindful Spending'));
       await _pumpUntil(tester, find.text('Check Purchase Impact'));
 
       await tester.tap(find.text('Check Purchase Impact'));
-      await _pumpUntil(tester, find.text('Wait 72 Hours'));
+      await _pumpUntil(tester, find.text('Remind Me Tomorrow'));
+      await tester.pump(const Duration(milliseconds: 350));
 
       await tester.enterText(
-        find.widgetWithText(TextField, 'Item Name'),
+        find.byType(TextField).at(0),
         'Mechanical Keyboard',
       );
       await tester.enterText(
-        find.widgetWithText(TextField, 'Price (₹)'),
+        find.byType(TextField).at(1),
         '6500',
       );
-      await tester.tap(find.text('Wait 72 Hours'));
+      await tester.ensureVisible(find.text('Remind Me Tomorrow'));
+      await tester.pump(const Duration(milliseconds: 100));
+      await tester.tap(find.text('Remind Me Tomorrow'));
       await _pumpUntil(
         tester,
         find.text('Saved To Waiting List (No Bank Movement Created)'),
@@ -293,6 +300,281 @@ void main() {
       final waitItems = await db.select(db.waitingListItems).get();
       expect(waitItems.length, 1);
       expect(waitItems.first.title, 'Mechanical Keyboard');
+    });
+
+    testWidgets('Category batch planner groups biggest first and Label Spending supports Undo',
+        (tester) async {
+      tester.view.physicalSize = const Size(1080, 2200);
+      tester.view.devicePixelRatio = 2.0;
+      addTearDown(() {
+        tester.view.resetPhysicalSize();
+        tester.view.resetDevicePixelRatio();
+      });
+
+      final db = WorkbenchDatabase(NativeDatabase.memory());
+      addTearDown(db.close);
+      final store = WorkbenchStore(
+        db: db,
+        activeClock: Clock.fixed(DateTime.utc(2026, 12, 16, 10, 0)),
+      );
+
+      // Insert two unlabelled payee groups: THIS IS TEA (3x ₹100 = ₹300) and Big Shop (1x ₹900)
+      for (var i = 0; i < 3; i++) {
+        await store.addManualTransaction(
+          FinancialTransaction(
+            id: 'tea_$i',
+            fingerprint: 'fp_tea_$i',
+            accountId: 'b1',
+            flow: FlowType.spend,
+            amountPaise: 10000,
+            isDebit: true,
+            paymentMethod: PaymentMethod.upi,
+            category: 'General Spend',
+            payee: 'THIS IS TEA',
+            effectiveAt: DateTime.utc(2026, 12, 10 + i),
+          ),
+        );
+      }
+      await store.addManualTransaction(
+        FinancialTransaction(
+          id: 'big_1',
+          fingerprint: 'fp_big_1',
+          accountId: 'b1',
+          flow: FlowType.spend,
+          amountPaise: 90000,
+          isDebit: true,
+          paymentMethod: PaymentMethod.upi,
+          category: 'General Spend',
+          payee: 'Urban Bazaar',
+          effectiveAt: DateTime.utc(2026, 12, 14),
+        ),
+      );
+
+      // Verify CategoryBatchPlanner ordering (Biggest First: Urban Bazaar ₹900 before THIS IS TEA ₹300)
+      final allTxns = await db.queryActivity();
+      final groups = CategoryBatchPlanner.buildUnlabelledGroups(
+        transactions: allTxns,
+        payeeRules: const [],
+      );
+      expect(groups.length, 2);
+      expect(groups.first.payee, 'Urban Bazaar');
+      expect(groups[1].payee, 'THIS IS TEA');
+      expect(groups[1].paymentCount, 3);
+
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            databaseProvider.overrideWithValue(db),
+            useBackgroundIsolateProvider.overrideWithValue(false),
+            clockProvider.overrideWithValue(
+              Clock.fixed(DateTime.utc(2026, 12, 16, 10, 0)),
+            ),
+            flavorCapabilitiesProvider.overrideWith(
+              (ref) async => const FlavorCapabilities(
+                flavor: AppFlavor.manual,
+                isIos: false,
+              ),
+            ),
+            securityServiceProvider.overrideWithValue(
+              SecurityService(store: _MemStore()),
+            ),
+          ],
+          child: const SmsWorkbenchApp(),
+        ),
+      );
+
+      await _pumpUntil(tester, find.text('Label Spending (2)'));
+      await tester.tap(find.text('Label Spending (2)'));
+      await _pumpUntil(tester, find.text('Group 1 Of 2'));
+
+      expect(find.text('Urban Bazaar'), findsOneWidget);
+      await tester.tap(find.text('Yes, Food · Label All 1'));
+      await _pumpUntil(tester, find.text('Urban Bazaar → Food'));
+
+      // Now Group 2 (THIS IS TEA) is shown, and Undo reverts Urban Bazaar
+      expect(find.text('THIS IS TEA'), findsOneWidget);
+      await tester.tap(find.text('Undo'));
+      await _pumpUntil(tester, find.text('Reverted Urban Bazaar Label'));
+      expect(find.text('Urban Bazaar'), findsOneWidget);
+    });
+
+    test('Persistent worker isolate handles >250 batches and reuses worker cleanly',
+        () async {
+      addTearDown(LedgerIsolateResolver.disposeWorker);
+
+      final rawMessages = List<Map<String, dynamic>>.generate(300, (i) {
+        return <String, dynamic>{
+          'address': 'AD-HDFCBK',
+          'body':
+              'Rs.${100 + (i % 50)}.00 debited from A/c XX4821 via UPI to Merchant$i. Avl Bal Rs.25,000.00',
+          'date': DateTime.utc(2026, 12, 16, 9, 0)
+              .add(Duration(minutes: i))
+              .millisecondsSinceEpoch,
+        };
+      });
+
+      const knownAccount = AccountRecord(
+        id: 'acct_hdfc_4821',
+        name: 'HDFC 4821',
+        institution: 'HDFC',
+        last4: '4821',
+        kind: AccountKind.bank,
+      );
+
+      final parsed = await LedgerIsolateResolver.parseSmsBatchInBackground(
+        rawMessages,
+        const [knownAccount],
+      );
+      expect(parsed.length, 300);
+      final txns = parsed
+          .map((e) => e.transaction)
+          .whereType<FinancialTransaction>()
+          .toList(growable: false);
+      expect(txns.length, 300);
+
+      final snapshot = await LedgerIsolateResolver.resolveInBackground(
+        LedgerResolutionRequest(
+          accounts: const [knownAccount],
+          observations: const [],
+          transactions: txns,
+          statements: const [],
+          commitments: const [],
+          payeeRules: const [],
+          asOfUtc: DateTime.utc(2026, 12, 16, 18, 0),
+          timeZoneName: 'Asia/Kolkata',
+          weeklyLimitPaise: 500000,
+          weeklyCategories: const {},
+          insightsYear: 2026,
+          insightsMonth: 12,
+          revision: 1,
+        ),
+      );
+      expect(snapshot.resolvedTransactions.length, 300);
+      expect(snapshot.monthlySpendPaise, greaterThan(0));
+    });
+
+    testWidgets(
+        'Accounts Show/Hide Balances, Hide Card, Restore Hidden Cards & Balance History',
+        (tester) async {
+      tester.view.physicalSize = const Size(1080, 2200);
+      tester.view.devicePixelRatio = 2.0;
+
+      addTearDown(() {
+        tester.view.resetPhysicalSize();
+        tester.view.resetDevicePixelRatio();
+      });
+
+      final db = WorkbenchDatabase(NativeDatabase.memory());
+      addTearDown(db.close);
+      final fixedClock = Clock.fixed(DateTime.utc(2026, 12, 16, 10, 0));
+      final store = WorkbenchStore(db: db, activeClock: fixedClock);
+
+      await store.addOrUpdateAccount(
+        const AccountRecord(
+          id: 'acct_hdfc_4821',
+          name: 'HDFC Savings',
+          institution: 'HDFC',
+          last4: '4821',
+          kind: AccountKind.bank,
+        ),
+      );
+      await store.addBalanceObservation(
+        BalanceObservation(
+          id: 'obs_1',
+          accountId: 'acct_hdfc_4821',
+          observedAt: DateTime.utc(2026, 12, 14, 9, 0),
+          balancePaise: 2000000,
+        ),
+      );
+      await store.addBalanceObservation(
+        BalanceObservation(
+          id: 'obs_2',
+          accountId: 'acct_hdfc_4821',
+          observedAt: DateTime.utc(2026, 12, 16, 9, 0),
+          balancePaise: 2500000,
+        ),
+      );
+      await store.addOrUpdateAccount(
+        const AccountRecord(
+          id: 'acct_icici_card',
+          name: 'ICICI Coral',
+          institution: 'ICICI',
+          last4: '9034',
+          kind: AccountKind.creditCard,
+          creditLimitPaise: 10000000,
+          statementCloseDay: 19,
+        ),
+      );
+
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            databaseProvider.overrideWithValue(db),
+            useBackgroundIsolateProvider.overrideWithValue(false),
+            clockProvider.overrideWithValue(fixedClock),
+            flavorCapabilitiesProvider.overrideWith(
+              (ref) async => const FlavorCapabilities(
+                flavor: AppFlavor.manual,
+                isIos: false,
+              ),
+            ),
+            securityServiceProvider.overrideWithValue(
+              SecurityService(store: _MemStore()),
+            ),
+          ],
+          child: const SmsWorkbenchApp(),
+        ),
+      );
+
+      await _pumpUntil(tester, find.text('Accounts & Cards'));
+      await tester.tap(find.text('Accounts & Cards'));
+      await _pumpUntil(tester, find.text('Credit Card Center'));
+
+      // Unmasked: shows Since Previous Report, Balance & Transaction History, Daily Cycle Allowance
+      expect(find.textContaining('Since Previous Report:'), findsOneWidget);
+      expect(find.text('Balance & Transaction History'), findsOneWidget);
+      expect(find.text('Daily Cycle Allowance'), findsOneWidget);
+      expect(find.text('Card Detail'), findsOneWidget);
+      expect(find.text('Billing Cycle'), findsOneWidget);
+      expect(find.text('Hide Card'), findsOneWidget);
+
+      // Hide Balances -> masks with ₹ ••••••, hides sensitive details, keeps card header/actions
+      await tester.tap(find.text('Hide Balances'));
+      await _pumpUntil(tester, find.text('Show Balances'));
+      expect(find.text('₹ ••••••'), findsWidgets);
+      expect(find.textContaining('Since Previous Report:'), findsNothing);
+      expect(find.text('Balance & Transaction History'), findsNothing);
+      expect(find.text('Daily Cycle Allowance'), findsNothing);
+      expect(find.text('ICICI Coral · ••9034'), findsOneWidget);
+      expect(find.text('Card Detail'), findsOneWidget);
+      expect(find.text('Billing Cycle'), findsOneWidget);
+      expect(find.text('Hide Card'), findsOneWidget);
+
+      // Open Balance History while hidden -> prompt to Show Balances
+      await tester.tap(find.text('Balance History'));
+      await _pumpUntil(tester, find.text('Balances Are Hidden'));
+      expect(find.text('Balances Are Hidden'), findsOneWidget);
+      await tester.tap(find.text('Show Balances'));
+      await _pumpUntil(tester, find.text('Balance Trend'));
+      expect(find.text('Balance Trend'), findsOneWidget);
+
+      // Back to Accounts -> Hide Card -> Restore Hidden Cards (1) -> Restore
+      await tester.pageBack();
+      await _pumpUntil(tester, find.text('Hide Card'));
+      await tester.ensureVisible(find.text('Hide Card'));
+      await tester.tap(find.text('Hide Card'));
+      await _pumpUntil(tester, find.text('Restore Hidden Cards (1)'));
+      expect(find.text('ICICI Coral · ••9034'), findsNothing);
+
+      await tester.ensureVisible(find.text('Restore Hidden Cards (1)'));
+      await tester.tap(find.text('Restore Hidden Cards (1)'));
+      await _pumpUntil(tester, find.text('Restore'));
+      await tester.pump(const Duration(milliseconds: 350));
+      await tester.tap(find.text('Restore'));
+      await _pumpUntil(tester, find.text('ICICI Coral · ••9034'));
+      await tester.pump(const Duration(milliseconds: 350));
+      expect(find.text('ICICI Coral · ••9034'), findsOneWidget);
+      expect(find.text('Hide Card'), findsOneWidget);
     });
   });
 }

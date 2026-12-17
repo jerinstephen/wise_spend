@@ -27,11 +27,19 @@ class CardBillingDetail {
     required this.statementRemainingPaise,
     required this.confirmedRepaymentsPaise,
     required this.unbilledChargesPaise,
+    required this.totalOutstandingPaise,
+    required this.deductionsLiabilityPaise,
     required this.availableCreditPaise,
+    required this.effectiveCreditLimitPaise,
     required this.repaymentHistory,
     required this.scenarios,
     required this.missingAprSetting,
     required this.missingLimitSetting,
+    this.statementAnchoredUnbilledPaise,
+    this.lastReportedAvailableCreditPaise,
+    this.latestReportedOutstandingPaise,
+    this.dailyCycleAllowancePaise,
+    this.cardActivity = const [],
   });
 
   final AccountRecord card;
@@ -39,15 +47,26 @@ class CardBillingDetail {
   final StatementCycleWindow cycleWindow;
   final int statementRemainingPaise;
   final int confirmedRepaymentsPaise;
+  /// Method B: Active billing cycle spend (`cycleStart` through today).
   final int unbilledChargesPaise;
+  /// Method A: Statement-cutoff anchored unbilled spend (null if neither statement SMS nor configured close day).
+  final int? statementAnchoredUnbilledPaise;
+  final int totalOutstandingPaise;
+  final int deductionsLiabilityPaise;
   final int? availableCreditPaise;
+  final int? lastReportedAvailableCreditPaise;
+  final int? latestReportedOutstandingPaise;
+  final int? effectiveCreditLimitPaise;
+  final int? dailyCycleAllowancePaise;
   final List<FinancialTransaction> repaymentHistory;
+  final List<FinancialTransaction> cardActivity;
   final List<CardRepaymentScenario> scenarios;
   final bool missingAprSetting;
   final bool missingLimitSetting;
 }
 
-/// Pure Dart credit card statement, available credit, and repayment scenario engine.
+/// Pure Dart credit card statement, available credit, total outstanding,
+/// and deductions liability engine.
 class CardBillingSummary {
   const CardBillingSummary._();
 
@@ -58,12 +77,22 @@ class CardBillingSummary {
     required Iterable<FinancialTransaction> transactions,
     required tz.TZDateTime asOf,
   }) {
-    final cardStatements = statements
+    final allCardStatements = statements
         .where((s) => s.cardAccountId == card.id)
+        .toList();
+    final normalStatements = allCardStatements
+        .where((s) => !s.isEmiOffer)
         .toList()
       ..sort((a, b) => b.cycleClose.compareTo(a.cycleClose));
-    final latestStatement =
-        cardStatements.isNotEmpty ? cardStatements.first : null;
+    final emiStatements = allCardStatements
+        .where((s) => s.isEmiOffer)
+        .toList()
+      ..sort((a, b) => b.cycleClose.compareTo(a.cycleClose));
+
+    // Use EMI split-pay offers only if no normal statement exists.
+    final latestStatement = normalStatements.isNotEmpty
+        ? normalStatements.first
+        : (emiStatements.isNotEmpty ? emiStatements.first : null);
 
     final cardSnapshot = CardAccounts.evaluateCards(
       accounts: [card],
@@ -71,8 +100,10 @@ class CardBillingSummary {
       asOf: asOf,
     ).first;
 
-    // Confirmed matching repayments against the latest statement (never inferred from reminders).
+    // Partition card events: purchases (+debt), repayments (-debt), posted refunds (-debt).
     final repayments = <FinancialTransaction>[];
+    final cardActivity = <FinancialTransaction>[];
+    final cardEvents = <({DateTime at, int debtDeltaPaise})>[];
     var confirmedRepaymentsPaise = 0;
 
     for (final txn in transactions) {
@@ -80,66 +111,194 @@ class CardBillingSummary {
       final isRepaymentToCard = (txn.flow == FlowType.repayment &&
               (txn.accountId == card.id || txn.linkedAccountId == card.id)) ||
           (txn.flow == FlowType.transfer && txn.linkedAccountId == card.id);
-      if (!isRepaymentToCard) continue;
+      if (isRepaymentToCard) {
+        repayments.add(txn);
+        cardActivity.add(txn);
+        cardEvents.add((at: txn.effectiveAt, debtDeltaPaise: -txn.amountPaise));
+        if (latestStatement == null ||
+            !txn.effectiveAt.isBefore(latestStatement.cycleClose)) {
+          confirmedRepaymentsPaise += txn.amountPaise;
+        }
+        continue;
+      }
 
-      repayments.add(txn);
-      if (latestStatement == null ||
-          !txn.effectiveAt.isBefore(latestStatement.cycleClose)) {
-        confirmedRepaymentsPaise += txn.amountPaise;
+      if (txn.accountId != card.id && txn.linkedAccountId != card.id) continue;
+      cardActivity.add(txn);
+
+      if (txn.accountId != card.id) continue;
+
+      if (txn.flow == FlowType.spend &&
+          (txn.paymentMethod == PaymentMethod.creditCard ||
+              txn.isCardFundedUpi)) {
+        final netCharge = txn.amountPaise - txn.refundAdjustmentPaise;
+        if (netCharge > 0) {
+          cardEvents.add((at: txn.effectiveAt, debtDeltaPaise: netCharge));
+        }
+      } else if (txn.flow == FlowType.income && !txn.isDebit) {
+        // Posted refund on the card reduces debt and restores available credit.
+        cardEvents.add((at: txn.effectiveAt, debtDeltaPaise: -txn.amountPaise));
       }
     }
     repayments.sort((a, b) => b.effectiveAt.compareTo(a.effectiveAt));
+    cardActivity.sort((a, b) => b.effectiveAt.compareTo(a.effectiveAt));
+
+    // Method A — Anchored to Statement Cutoff (for Card Comparison & Summary views).
+    int? statementAnchoredUnbilledPaise;
+    final asOfDayEndExclusive = tz.TZDateTime(
+      asOf.location,
+      asOf.year,
+      asOf.month,
+      asOf.day + 1,
+    );
+    if (latestStatement != null || card.statementCloseDay > 0) {
+      var anchoredSum = 0;
+      for (final txn in transactions) {
+        if (txn.isDuplicate || txn.transferHoldActive) continue;
+        if (txn.accountId != card.id) continue;
+        if (txn.flow != FlowType.spend) continue;
+        if (txn.paymentMethod != PaymentMethod.creditCard &&
+            !txn.isCardFundedUpi) {
+          continue;
+        }
+        final localTime = WorkbenchTime.toLocal(txn.effectiveAt, asOf.location);
+        if (!localTime.isBefore(asOfDayEndExclusive)) continue;
+
+        final afterCutoff = latestStatement != null
+            ? txn.effectiveAt.isAfter(latestStatement.cycleClose)
+            : !localTime.isBefore(cardSnapshot.cycleWindow.cycleStart);
+        if (afterCutoff) {
+          anchoredSum += txn.effectivePersonalAmountPaise;
+        }
+      }
+      statementAnchoredUnbilledPaise = anchoredSum;
+    }
 
     final rawRemaining = (latestStatement?.statementBalancePaise ?? 0) -
         confirmedRepaymentsPaise;
     final statementRemainingPaise = rawRemaining > 0 ? rawRemaining : 0;
 
-    // Available credit: prefer valid available-credit evidence adjusted once by later movements.
+    // Latest Available Credit & Latest Reported Outstanding observations.
     BalanceObservation? latestAvailObs;
+    BalanceObservation? latestOutstandingObs;
     for (final obs in observations) {
-      if (!obs.isValid ||
-          obs.accountId != card.id ||
-          obs.availableCreditPaise == null) {
-        continue;
+      if (!obs.isValid || obs.accountId != card.id) continue;
+      if (obs.availableCreditPaise != null) {
+        if (latestAvailObs == null ||
+            obs.observedAt.isAfter(latestAvailObs.observedAt)) {
+          latestAvailObs = obs;
+        }
       }
-      if (latestAvailObs == null ||
-          obs.observedAt.isAfter(latestAvailObs.observedAt)) {
-        latestAvailObs = obs;
+      if (obs.reportedOutstandingPaise != null) {
+        if (latestOutstandingObs == null ||
+            obs.observedAt.isAfter(latestOutstandingObs.observedAt)) {
+          latestOutstandingObs = obs;
+        }
       }
     }
 
-    int? availableCreditPaise;
-    if (latestAvailObs != null && latestAvailObs.availableCreditPaise != null) {
-      var avail = latestAvailObs.availableCreditPaise!;
-      for (final txn in transactions) {
-        if (txn.isDuplicate) continue;
-        if (!txn.effectiveAt.isAfter(latestAvailObs.observedAt)) continue;
-        final isRepaymentToCard = (txn.flow == FlowType.repayment &&
-                (txn.accountId == card.id || txn.linkedAccountId == card.id)) ||
-            (txn.flow == FlowType.transfer && txn.linkedAccountId == card.id);
-        if (isRepaymentToCard) {
-          avail += txn.amountPaise;
-        } else if (txn.accountId == card.id &&
-            txn.flow == FlowType.spend &&
-            (txn.paymentMethod == PaymentMethod.creditCard ||
-                txn.isCardFundedUpi)) {
-          avail -= (txn.amountPaise - txn.refundAdjustmentPaise);
+    // Estimate card limit as Latest Available Credit + Latest Reported Outstanding
+    // when no manual limit is configured and both appear in SMS.
+    int? effectiveLimitPaise = card.creditLimitPaise;
+    if (effectiveLimitPaise == null &&
+        latestAvailObs?.availableCreditPaise != null &&
+        latestOutstandingObs?.reportedOutstandingPaise != null) {
+      effectiveLimitPaise = latestAvailObs!.availableCreditPaise! +
+          latestOutstandingObs!.reportedOutstandingPaise!;
+    }
+
+    int netDebtDeltaAfter(DateTime baselineUtc) {
+      var delta = 0;
+      for (final ev in cardEvents) {
+        if (ev.at.isAfter(baselineUtc)) {
+          delta += ev.debtDeltaPaise;
         }
       }
+      return delta;
+    }
+
+    int? availableCreditPaise;
+    late final int totalOutstandingPaise;
+
+    // 1. Limit + billing cycle close day + statement
+    if (effectiveLimitPaise != null &&
+        card.statementCloseDay > 0 &&
+        latestStatement != null) {
+      final availInCurrentCycle = latestAvailObs != null &&
+          !WorkbenchTime.toLocal(latestAvailObs.observedAt, asOf.location)
+              .isBefore(cardSnapshot.cycleWindow.cycleStart);
+      if (availInCurrentCycle) {
+        final avail = latestAvailObs.availableCreditPaise! -
+            netDebtDeltaAfter(latestAvailObs.observedAt);
+        availableCreditPaise = avail < 0 ? 0 : avail;
+      } else {
+        final startAvail =
+            effectiveLimitPaise - latestStatement.statementBalancePaise;
+        final avail =
+            startAvail - netDebtDeltaAfter(latestStatement.cycleClose);
+        availableCreditPaise = avail < 0 ? 0 : avail;
+      }
+      final out = effectiveLimitPaise - availableCreditPaise;
+      totalOutstandingPaise = out < 0 ? 0 : out;
+    }
+    // 2. Limit + available credit SMS (without statement/cycle)
+    else if (effectiveLimitPaise != null && latestAvailObs != null) {
+      final avail = latestAvailObs.availableCreditPaise! -
+          netDebtDeltaAfter(latestAvailObs.observedAt);
       availableCreditPaise = avail < 0 ? 0 : avail;
-    } else if (card.creditLimitPaise != null) {
-      final est = card.creditLimitPaise! -
-          statementRemainingPaise -
-          cardSnapshot.unbilledChargesPaise;
-      availableCreditPaise = est < 0 ? 0 : est;
+      final out = effectiveLimitPaise - availableCreditPaise;
+      totalOutstandingPaise = out < 0 ? 0 : out;
+    }
+    // 3. Reported outstanding SMS only
+    else if (latestOutstandingObs != null) {
+      final out = latestOutstandingObs.reportedOutstandingPaise! +
+          netDebtDeltaAfter(latestOutstandingObs.observedAt);
+      totalOutstandingPaise = out < 0 ? 0 : out;
+      if (effectiveLimitPaise != null) {
+        final avail = effectiveLimitPaise - totalOutstandingPaise;
+        availableCreditPaise = avail < 0 ? 0 : avail;
+      }
+    }
+    // Fallback when only limit/statement/unbilled exist
+    else {
+      totalOutstandingPaise =
+          statementRemainingPaise + cardSnapshot.unbilledChargesPaise;
+      if (effectiveLimitPaise != null) {
+        final avail = effectiveLimitPaise - totalOutstandingPaise;
+        availableCreditPaise = avail < 0 ? 0 : avail;
+      }
+    }
+
+    // 4. Deductions / Commitments Liability:
+    // Whichever baseline arrived most recently — Reported Outstanding or Statement Balance (or 0).
+    late final int deductionsLiabilityPaise;
+    if (latestOutstandingObs != null && latestStatement != null) {
+      if (!latestOutstandingObs.observedAt
+          .isBefore(latestStatement.cycleClose)) {
+        final val = latestOutstandingObs.reportedOutstandingPaise! +
+            netDebtDeltaAfter(latestOutstandingObs.observedAt);
+        deductionsLiabilityPaise = val < 0 ? 0 : val;
+      } else {
+        final val = latestStatement.statementBalancePaise +
+            netDebtDeltaAfter(latestStatement.cycleClose);
+        deductionsLiabilityPaise = val < 0 ? 0 : val;
+      }
+    } else if (latestOutstandingObs != null) {
+      final val = latestOutstandingObs.reportedOutstandingPaise! +
+          netDebtDeltaAfter(latestOutstandingObs.observedAt);
+      deductionsLiabilityPaise = val < 0 ? 0 : val;
+    } else if (latestStatement != null) {
+      final val = latestStatement.statementBalancePaise +
+          netDebtDeltaAfter(latestStatement.cycleClose);
+      deductionsLiabilityPaise = val < 0 ? 0 : val;
+    } else {
+      final val = cardEvents.fold<int>(0, (sum, ev) => sum + ev.debtDeltaPaise);
+      deductionsLiabilityPaise = val < 0 ? 0 : val;
     }
 
     final aprBps = latestStatement?.aprBps ?? card.aprBps;
     final missingApr = aprBps == null;
-    final missingLimit = card.creditLimitPaise == null;
+    final missingLimit = effectiveLimitPaise == null;
 
-    final fullOutstanding =
-        statementRemainingPaise + cardSnapshot.unbilledChargesPaise;
     final minDue = latestStatement?.minimumDuePaise ?? 0;
 
     int? estimateMonthlyInterest(int carriedPaise) {
@@ -158,7 +317,8 @@ class CardBillingSummary {
       ),
       CardRepaymentScenario(
         label: 'Pay Minimum Due',
-        payPaise: minDue > statementRemainingPaise ? statementRemainingPaise : minDue,
+        payPaise:
+            minDue > statementRemainingPaise ? statementRemainingPaise : minDue,
         estimatedInterestPaise: estimateMonthlyInterest(
           (statementRemainingPaise - minDue) > 0
               ? (statementRemainingPaise - minDue)
@@ -169,12 +329,18 @@ class CardBillingSummary {
       ),
       CardRepaymentScenario(
         label: 'Pay Full Outstanding',
-        payPaise: fullOutstanding,
+        payPaise: totalOutstandingPaise,
         estimatedInterestPaise: missingApr ? null : 0,
         isEstimatedInterest: true,
         missingAprSetting: missingApr,
       ),
     ];
+
+    final daysLeftInCycle = cardSnapshot.cycleWindow.daysUntilClose + 1;
+    final dailyCycleAllowancePaise =
+        (availableCreditPaise != null && daysLeftInCycle > 0)
+            ? availableCreditPaise ~/ daysLeftInCycle
+            : null;
 
     return CardBillingDetail(
       card: card,
@@ -183,8 +349,17 @@ class CardBillingSummary {
       statementRemainingPaise: statementRemainingPaise,
       confirmedRepaymentsPaise: confirmedRepaymentsPaise,
       unbilledChargesPaise: cardSnapshot.unbilledChargesPaise,
+      statementAnchoredUnbilledPaise: statementAnchoredUnbilledPaise,
+      totalOutstandingPaise: totalOutstandingPaise,
+      deductionsLiabilityPaise: deductionsLiabilityPaise,
       availableCreditPaise: availableCreditPaise,
+      lastReportedAvailableCreditPaise: latestAvailObs?.availableCreditPaise,
+      latestReportedOutstandingPaise:
+          latestOutstandingObs?.reportedOutstandingPaise,
+      effectiveCreditLimitPaise: effectiveLimitPaise,
+      dailyCycleAllowancePaise: dailyCycleAllowancePaise,
       repaymentHistory: repayments,
+      cardActivity: cardActivity,
       scenarios: scenarios,
       missingAprSetting: missingApr,
       missingLimitSetting: missingLimit,

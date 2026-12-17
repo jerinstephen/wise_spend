@@ -1,8 +1,11 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
 
 import '../../core/money.dart';
 import '../../core/time_utils.dart';
+import '../../core/workbench_theme.dart';
+import '../../domain/engines/ledger_isolate_resolver.dart';
 import '../../domain/models/financial_models.dart';
 import '../../providers/workbench_providers.dart';
 import '../shared/workbench_widgets.dart';
@@ -17,6 +20,7 @@ class ActivityScreen extends ConsumerStatefulWidget {
 
 class _ActivityScreenState extends ConsumerState<ActivityScreen> {
   final _searchController = TextEditingController();
+  bool _showSearch = false;
 
   @override
   void dispose() {
@@ -26,9 +30,12 @@ class _ActivityScreenState extends ConsumerState<ActivityScreen> {
 
   @override
   Widget build(BuildContext context) {
+    final colors = WorkbenchColors.of(context);
     final filter = ref.watch(activityFilterProvider);
     final txnsAsync = ref.watch(activityTransactionsProvider);
     final snapshot = ref.watch(ledgerSnapshotProvider).asData?.value;
+    final prefs = ref.watch(preferencesProvider).asData?.value;
+    final masked = prefs?.amountsHidden ?? false;
     final loc = WorkbenchTime.istLocation();
     final now = WorkbenchTime.now(loc, ref.read(clockProvider));
 
@@ -38,255 +45,523 @@ class _ActivityScreenState extends ConsumerState<ActivityScreen> {
         filter.category != null ||
         filter.accountId != null;
 
+    const monthsFull = [
+      'January',
+      'February',
+      'March',
+      'April',
+      'May',
+      'June',
+      'July',
+      'August',
+      'September',
+      'October',
+      'November',
+      'December',
+    ];
+    final periodYear = filter.year ?? now.year;
+    final periodMonth = filter.month ?? now.month;
+    final periodTitle = filter.day != null
+        ? '${filter.day} ${monthsFull[periodMonth - 1]} $periodYear'
+        : (filter.year != null
+            ? '${monthsFull[periodMonth - 1]} $periodYear'
+            : 'All Dates');
+
     return Scaffold(
-      appBar: AppBar(
-        title: const Text('Activity'),
-        actions: [
-          IconButton(
-            tooltip: 'Filter By Day',
-            icon: const Icon(Icons.calendar_today_outlined),
-            onPressed: () async {
-              final picked = await showDatePicker(
-                context: context,
-                initialDate: now,
-                firstDate: DateTime(2020),
-                lastDate: DateTime(now.year + 1),
-                helpText: 'Browse Day',
-              );
-              if (picked == null || !context.mounted) return;
-              ref.read(activityFilterProvider.notifier).update(
-                    filter.copyWith(
-                      year: picked.year,
-                      month: picked.month,
-                      day: picked.day,
+      body: SafeArea(
+        child: Column(
+          children: [
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 12, 16, 6),
+              child: Row(
+                children: [
+                  Expanded(
+                    child: Text(
+                      'Activity',
+                      style: Theme.of(context)
+                          .textTheme
+                          .headlineMedium
+                          ?.copyWith(fontWeight: FontWeight.w800),
                     ),
-                  );
-              WorkbenchFeedback.show(
-                context,
-                'Showing ${picked.day}/${picked.month}/${picked.year}',
-              );
-            },
-          ),
-          if (hasActiveFilters)
-            TextButton(
-              onPressed: () {
-                _searchController.clear();
-                ref.read(activityFilterProvider.notifier).update(
-                      const ActivityFilter(),
-                    );
-                WorkbenchFeedback.show(context, 'Activity Filters Cleared');
-              },
-              child: const Text('Clear'),
-            ),
-        ],
-      ),
-      body: Column(
-        children: [
-          Padding(
-            padding: const EdgeInsets.fromLTRB(16, 8, 16, 4),
-            child: TextField(
-              controller: _searchController,
-              decoration: const InputDecoration(
-                prefixIcon: Icon(Icons.search),
-                hintText: 'Search Payee, Category, Or Note',
-                border: OutlineInputBorder(),
-              ),
-              onChanged: (value) {
-                ref.read(activityFilterProvider.notifier).update(
-                      filter.copyWith(searchQuery: value),
-                    );
-              },
-            ),
-          ),
-          SingleChildScrollView(
-            scrollDirection: Axis.horizontal,
-            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
-            child: Row(
-              children: [
-                FilterChip(
-                  label: const Text('All Dates'),
-                  selected: filter.year == null,
-                  onSelected: (_) {
-                    ref.read(activityFilterProvider.notifier).update(
-                          filter.copyWith(clearPeriod: true),
-                        );
-                  },
-                ),
-                const SizedBox(width: 8),
-                FilterChip(
-                  label: const Text('Today'),
-                  selected: filter.year == now.year &&
-                      filter.month == now.month &&
-                      filter.day == now.day,
-                  onSelected: (_) {
-                    ref.read(activityFilterProvider.notifier).update(
-                          filter.copyWith(
-                            year: now.year,
-                            month: now.month,
-                            day: now.day,
-                          ),
-                        );
-                  },
-                ),
-                const SizedBox(width: 8),
-                FilterChip(
-                  label: const Text('This Month'),
-                  selected: filter.year == now.year &&
-                      filter.month == now.month &&
-                      filter.day == null,
-                  onSelected: (_) {
-                    ref.read(activityFilterProvider.notifier).update(
-                          filter.copyWith(
-                            year: now.year,
-                            month: now.month,
-                            clearDay: true,
-                          ),
-                        );
-                  },
-                ),
-                const SizedBox(width: 8),
-                FilterChip(
-                  label: const Text('All Flows'),
-                  selected: filter.flow == null,
-                  onSelected: (_) {
-                    ref.read(activityFilterProvider.notifier).update(
-                          filter.copyWith(clearFlow: true),
-                        );
-                  },
-                ),
-                const SizedBox(width: 8),
-                ...FlowType.values.map(
-                  (flow) => Padding(
-                    padding: const EdgeInsets.only(right: 8),
-                    child: FilterChip(
-                      label: Text(flow.label),
-                      selected: filter.flow == flow,
-                      onSelected: (_) {
-                        ref.read(activityFilterProvider.notifier).update(
-                              filter.copyWith(flow: flow),
-                            );
+                  ),
+                  Container(
+                    decoration: BoxDecoration(
+                      color: colors.tonalPill,
+                      shape: BoxShape.circle,
+                    ),
+                    child: IconButton(
+                      tooltip: 'Search Payments',
+                      icon: Icon(_showSearch ? Icons.close : Icons.search),
+                      onPressed: () {
+                        setState(() => _showSearch = !_showSearch);
+                        if (!_showSearch && _searchController.text.isNotEmpty) {
+                          _searchController.clear();
+                          ref.read(activityFilterProvider.notifier).update(
+                                filter.copyWith(searchQuery: ''),
+                              );
+                        }
                       },
                     ),
                   ),
-                ),
-              ],
-            ),
-          ),
-          if (snapshot != null && snapshot.transferSuggestions.isNotEmpty)
-            Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
-              child: Card(
-                child: ListTile(
-                  leading: const Icon(Icons.swap_horiz),
-                  title: Text(
-                    'Possible Transfer (${MoneyFormat.formatPaise(snapshot.transferSuggestions.first.amountPaise)})',
-                  ),
-                  subtitle: const Text(
-                    'Matching Debit & Credit Found Across Accounts',
-                  ),
-                  trailing: FilledButton.tonal(
-                    onPressed: () async {
-                      final s = snapshot.transferSuggestions.first;
-                      await ref
-                          .read(workbenchStoreProvider)
-                          .confirmTransferPair(
-                            debitTransactionId: s.debitTransactionId,
-                            creditTransactionId: s.creditTransactionId,
-                          );
-                      await ref.read(ledgerSnapshotProvider.notifier).refresh();
-                      ref.invalidate(activityTransactionsProvider);
-                      if (context.mounted) {
+                  const SizedBox(width: 8),
+                  Container(
+                    decoration: BoxDecoration(
+                      color: colors.tonalPill,
+                      shape: BoxShape.circle,
+                    ),
+                    child: IconButton(
+                      tooltip: 'Filter By Day',
+                      icon: const Icon(Icons.filter_list_rounded),
+                      onPressed: () async {
+                        final picked = await showDatePicker(
+                          context: context,
+                          initialDate: now,
+                          firstDate: DateTime(2020),
+                          lastDate: DateTime(now.year + 1),
+                          helpText: 'Browse Day',
+                        );
+                        if (picked == null || !context.mounted) return;
+                        ref.read(activityFilterProvider.notifier).update(
+                              filter.copyWith(
+                                year: picked.year,
+                                month: picked.month,
+                                day: picked.day,
+                              ),
+                            );
                         WorkbenchFeedback.show(
                           context,
-                          'Confirmed Own-Account Transfer',
+                          'Showing ${picked.day}/${picked.month}/${picked.year}',
                         );
+                      },
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            if (_showSearch)
+              Padding(
+                padding: const EdgeInsets.fromLTRB(16, 4, 16, 6),
+                child: TextField(
+                  controller: _searchController,
+                  decoration: InputDecoration(
+                    prefixIcon: const Icon(Icons.search),
+                    hintText: 'Search Payee, Category, Or Note',
+                    filled: true,
+                    fillColor: colors.tonalPill,
+                    border: OutlineInputBorder(
+                      borderRadius: BorderRadius.circular(14),
+                      borderSide: BorderSide.none,
+                    ),
+                  ),
+                  onChanged: (value) {
+                    ref.read(activityFilterProvider.notifier).update(
+                          filter.copyWith(searchQuery: value),
+                        );
+                  },
+                ),
+              ),
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
+              child: Row(
+                children: [
+                  InkWell(
+                    borderRadius: BorderRadius.circular(8),
+                    onTap: () {
+                      if (filter.year == null) {
+                        ref.read(activityFilterProvider.notifier).update(
+                              filter.copyWith(
+                                year: now.year,
+                                month: now.month,
+                                clearDay: true,
+                              ),
+                            );
+                      } else {
+                        ref.read(activityFilterProvider.notifier).update(
+                              filter.copyWith(clearPeriod: true),
+                            );
                       }
                     },
-                    child: const Text('Confirm'),
+                    child: Row(
+                      children: [
+                        Text(
+                          periodTitle,
+                          style: const TextStyle(
+                            fontSize: 15,
+                            fontWeight: FontWeight.w700,
+                          ),
+                        ),
+                        const Icon(Icons.keyboard_arrow_down, size: 18),
+                      ],
+                    ),
+                  ),
+                  const Spacer(),
+                  if (snapshot != null)
+                    Text(
+                      '${MoneyFormat.formatPaise(snapshot.monthlySpendPaise, masked: masked)} Out',
+                      style: TextStyle(color: colors.textMuted, fontSize: 13),
+                    ),
+                  if (hasActiveFilters) ...[
+                    const SizedBox(width: 8),
+                    TextButton(
+                      onPressed: () {
+                        _searchController.clear();
+                        ref.read(activityFilterProvider.notifier).update(
+                              const ActivityFilter(),
+                            );
+                        WorkbenchFeedback.show(
+                          context,
+                          'Activity Filters Cleared',
+                        );
+                      },
+                      child: const Text('Clear'),
+                    ),
+                  ],
+                ],
+              ),
+            ),
+            SingleChildScrollView(
+              scrollDirection: Axis.horizontal,
+              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
+              child: Row(
+                children: [
+                  _pillFilter(
+                    colors,
+                    label: 'All',
+                    selected: filter.flow == null,
+                    onTap: () => ref.read(activityFilterProvider.notifier).update(
+                          filter.copyWith(clearFlow: true),
+                        ),
+                  ),
+                  const SizedBox(width: 8),
+                  _pillFilter(
+                    colors,
+                    label: 'Spending',
+                    selected: filter.flow == FlowType.spend,
+                    onTap: () => ref.read(activityFilterProvider.notifier).update(
+                          filter.copyWith(flow: FlowType.spend),
+                        ),
+                  ),
+                  const SizedBox(width: 8),
+                  _pillFilter(
+                    colors,
+                    label: 'Money In',
+                    selected: filter.flow == FlowType.income,
+                    onTap: () => ref.read(activityFilterProvider.notifier).update(
+                          filter.copyWith(flow: FlowType.income),
+                        ),
+                  ),
+                  const SizedBox(width: 8),
+                  _pillFilter(
+                    colors,
+                    label: 'Transfers',
+                    selected: filter.flow == FlowType.transfer,
+                    onTap: () => ref.read(activityFilterProvider.notifier).update(
+                          filter.copyWith(flow: FlowType.transfer),
+                        ),
+                  ),
+                ],
+              ),
+            ),
+            if (snapshot != null && snapshot.unlabelledGroups.isNotEmpty)
+              Padding(
+                padding: const EdgeInsets.fromLTRB(16, 4, 16, 6),
+                child: Card(
+                  child: ListTile(
+                    dense: true,
+                    leading: Icon(
+                      Icons.circle,
+                      size: 10,
+                      color: colors.pinkAccent,
+                    ),
+                    title: Text(
+                      'Label In Batches · ${snapshot.unlabelledGroups.length} Groups, Biggest First',
+                      style: const TextStyle(fontWeight: FontWeight.w600),
+                    ),
+                    trailing: Icon(Icons.chevron_right, color: colors.textMuted),
+                    onTap: () => context.push('/label-spending'),
+                  ),
+                ),
+              ),
+            if (snapshot != null && snapshot.transferSuggestions.isNotEmpty)
+              _buildTransferCard(context, colors, snapshot, masked),
+            Expanded(
+              child: txnsAsync.when(
+                skipLoadingOnReload: true,
+                data: (items) {
+                  if (items.isEmpty) {
+                    return Center(
+                      child: Padding(
+                        padding: const EdgeInsets.all(24),
+                        child: Text(
+                          hasActiveFilters
+                              ? 'No Matching Payments Found For Selected Filters.'
+                              : 'No Payments Recorded Yet.',
+                          textAlign: TextAlign.center,
+                        ),
+                      ),
+                    );
+                  }
+
+                  // Group SQL-ordered items by local calendar day for headers
+                  final sections = <_DaySection>[];
+                  for (final txn in items) {
+                    final local = WorkbenchTime.toLocal(txn.effectiveAt, loc);
+                    final key = '${local.year}-${local.month}-${local.day}';
+                    if (sections.isEmpty || sections.last.key != key) {
+                      sections.add(
+                        _DaySection(
+                          key: key,
+                          day: local,
+                          txns: [txn],
+                        ),
+                      );
+                    } else {
+                      sections.last.txns.add(txn);
+                    }
+                  }
+
+                  return ListView.builder(
+                    padding: const EdgeInsets.fromLTRB(16, 6, 16, 24),
+                    itemCount: sections.length,
+                    itemBuilder: (context, idx) {
+                      final sec = sections[idx];
+                      final daySpend = sec.txns
+                          .where((t) => t.isEligiblePersonalSpend)
+                          .fold<int>(
+                            0,
+                            (s, t) => s + t.effectivePersonalAmountPaise,
+                          );
+                      const wds = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
+                      const ms = [
+                        'Jan',
+                        'Feb',
+                        'Mar',
+                        'Apr',
+                        'May',
+                        'Jun',
+                        'Jul',
+                        'Aug',
+                        'Sep',
+                        'Oct',
+                        'Nov',
+                        'Dec',
+                      ];
+                      final header =
+                          '${wds[sec.day.weekday - 1]} ${sec.day.day} ${ms[sec.day.month - 1]}';
+
+                      return Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Padding(
+                            padding: const EdgeInsets.only(top: 10, bottom: 6),
+                            child: Row(
+                              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                              children: [
+                                Text(
+                                  header,
+                                  style: TextStyle(
+                                    color: colors.textMuted,
+                                    fontSize: 12,
+                                    fontWeight: FontWeight.w700,
+                                  ),
+                                ),
+                                Text(
+                                  daySpend == 0
+                                      ? '✓ No Spending'
+                                      : '${MoneyFormat.formatPaise(daySpend, masked: masked)} Spent',
+                                  style: TextStyle(
+                                    color: daySpend == 0
+                                        ? colors.mintAccent
+                                        : colors.textMuted,
+                                    fontSize: 12,
+                                    fontWeight: FontWeight.w600,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                          ...sec.txns.map(
+                            (txn) => Card(
+                              margin: const EdgeInsets.only(bottom: 8),
+                              child: ListTile(
+                                leading: CircleAvatar(
+                                  backgroundColor: colors.tonalPill,
+                                  child: Text(
+                                    txn.payee.isNotEmpty
+                                        ? txn.payee[0].toUpperCase()
+                                        : '?',
+                                    style: TextStyle(
+                                      color: colors.textPrimary,
+                                      fontWeight: FontWeight.w700,
+                                    ),
+                                  ),
+                                ),
+                                title: Text(
+                                  txn.payee,
+                                  style: const TextStyle(
+                                    fontWeight: FontWeight.w600,
+                                  ),
+                                ),
+                                subtitle: Text(
+                                  '${txn.category} · ${txn.flow.label} · ${txn.paymentMethod.label}',
+                                  style: TextStyle(color: colors.textMuted),
+                                ),
+                                trailing: AmountText(
+                                  txn.flow == FlowType.spend
+                                      ? txn.effectivePersonalAmountPaise
+                                      : txn.amountPaise,
+                                  useTrueMinusForPositive:
+                                      txn.flow == FlowType.spend,
+                                  showPlusForPositive:
+                                      txn.flow == FlowType.income,
+                                  debtHighlight: txn.flow == FlowType.spend,
+                                  style: Theme.of(context)
+                                      .textTheme
+                                      .titleMedium
+                                      ?.copyWith(fontWeight: FontWeight.w700),
+                                ),
+                                onTap: () => _openPaymentDetail(context, txn),
+                              ),
+                            ),
+                          ),
+                        ],
+                      );
+                    },
+                  );
+                },
+                loading: () => const Center(child: CircularProgressIndicator()),
+                error: (_, _) => Center(
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      const Text('Activity Data Unavailable'),
+                      const SizedBox(height: 8),
+                      FilledButton(
+                        onPressed: () =>
+                            ref.invalidate(activityTransactionsProvider),
+                        child: const Text('Retry'),
+                      ),
+                    ],
                   ),
                 ),
               ),
             ),
-          Expanded(
-            child: txnsAsync.when(
-              skipLoadingOnReload: true,
-              data: (items) {
-                if (items.isEmpty) {
-                  return Center(
-                    child: Padding(
-                      padding: const EdgeInsets.all(24),
-                      child: Text(
-                        hasActiveFilters
-                            ? 'No Matching Payments Found For Selected Filters.'
-                            : 'No Payments Recorded Yet.',
-                        textAlign: TextAlign.center,
-                      ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _pillFilter(
+    WorkbenchColors colors, {
+    required String label,
+    required bool selected,
+    required VoidCallback onTap,
+  }) {
+    return ChoiceChip(
+      label: Text(label),
+      selected: selected,
+      selectedColor: colors.pinkAccent,
+      backgroundColor: colors.tonalPill,
+      side: BorderSide.none,
+      labelStyle: TextStyle(
+        color: selected ? colors.onPinkAccent : colors.textPrimary,
+        fontWeight: FontWeight.w600,
+      ),
+      onSelected: (_) => onTap(),
+    );
+  }
+
+  Widget _buildTransferCard(
+    BuildContext context,
+    WorkbenchColors colors,
+    LedgerResolutionSnapshot snapshot,
+    bool masked,
+  ) {
+    final s = snapshot.transferSuggestions.first;
+    final debit = snapshot.resolvedTransactions
+        .where((FinancialTransaction t) => t.id == s.debitTransactionId)
+        .firstOrNull;
+    final credit = snapshot.resolvedTransactions
+        .where((FinancialTransaction t) => t.id == s.creditTransactionId)
+        .firstOrNull;
+
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 4, 16, 6),
+      child: Card(
+        color: colors.amberSurface,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(18),
+          side: BorderSide(color: colors.amberAccent.withValues(alpha: 0.45)),
+        ),
+        child: Padding(
+          padding: const EdgeInsets.all(14),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                children: [
+                  Icon(Icons.swap_vert, size: 16, color: colors.amberAccent),
+                  const SizedBox(width: 6),
+                  Text(
+                    'Looks Like A Transfer',
+                    style: TextStyle(
+                      color: colors.amberAccent,
+                      fontSize: 12,
+                      fontWeight: FontWeight.w700,
                     ),
-                  );
-                }
-
-                return ListView.separated(
-                  padding: const EdgeInsets.all(16),
-                  itemCount: items.length,
-                  separatorBuilder: (_, _) => const SizedBox(height: 8),
-                  itemBuilder: (context, index) {
-                    final txn = items[index];
-                    final local = WorkbenchTime.toLocal(txn.effectiveAt, loc);
-                    final dateLabel =
-                        '${local.day}/${local.month}/${local.year}';
-
-                    return Card(
-                      margin: EdgeInsets.zero,
-                      child: ListTile(
-                        title: Text(txn.payee),
-                        subtitle: Text(
-                          '${txn.category} · ${txn.flow.label} · ${txn.paymentMethod.label} · $dateLabel',
-                        ),
-                        trailing: Column(
-                          mainAxisAlignment: MainAxisAlignment.center,
-                          crossAxisAlignment: CrossAxisAlignment.end,
-                          children: [
-                            AmountText(
-                              txn.flow == FlowType.spend
-                                  ? txn.effectivePersonalAmountPaise
-                                  : txn.amountPaise,
-                              useTrueMinusForPositive:
-                                  txn.flow == FlowType.spend,
-                              showPlusForPositive: txn.flow == FlowType.income,
-                              debtHighlight: txn.flow == FlowType.spend,
-                              style: Theme.of(context).textTheme.titleMedium,
-                            ),
-                            if (txn.isDuplicate)
-                              Text(
-                                'Duplicate',
-                                style: Theme.of(context).textTheme.labelSmall,
-                              ),
-                          ],
-                        ),
-                        onTap: () => _openPaymentDetail(context, txn),
-                      ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 8),
+              Row(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                children: [
+                  Expanded(child: Text(debit?.payee ?? 'Outgoing Debit')),
+                  AmountText(
+                    s.amountPaise,
+                    useTrueMinusForPositive: true,
+                    debtHighlight: true,
+                  ),
+                ],
+              ),
+              const SizedBox(height: 4),
+              Row(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                children: [
+                  Expanded(child: Text(credit?.payee ?? 'Credit Received')),
+                  AmountText(s.amountPaise, showPlusForPositive: true),
+                ],
+              ),
+              const SizedBox(height: 10),
+              FilledButton(
+                style: FilledButton.styleFrom(
+                  backgroundColor: colors.amberAccent,
+                  foregroundColor: const Color(0xFF221806),
+                  minimumSize: const Size.fromHeight(44),
+                ),
+                onPressed: () async {
+                  await ref.read(workbenchStoreProvider).confirmTransferPair(
+                        debitTransactionId: s.debitTransactionId,
+                        creditTransactionId: s.creditTransactionId,
+                      );
+                  await ref.read(ledgerSnapshotProvider.notifier).refresh();
+                  ref.invalidate(activityTransactionsProvider);
+                  if (context.mounted) {
+                    WorkbenchFeedback.show(
+                      context,
+                      'Marked As Transfer, Not Spending',
                     );
-                  },
-                );
-              },
-              loading: () => const Center(child: CircularProgressIndicator()),
-              error: (_, _) => Center(
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    const Text('Activity Data Unavailable'),
-                    const SizedBox(height: 8),
-                    FilledButton(
-                      onPressed: () =>
-                          ref.invalidate(activityTransactionsProvider),
-                      child: const Text('Retry'),
-                    ),
-                  ],
+                  }
+                },
+                child: const Text(
+                  'Mark As Transfer, Not Spending',
+                  style: TextStyle(fontWeight: FontWeight.w700),
                 ),
               ),
-            ),
+            ],
           ),
-        ],
+        ),
       ),
     );
   }
@@ -300,4 +575,11 @@ class _ActivityScreenState extends ConsumerState<ActivityScreen> {
       builder: (_) => PaymentDetailSheet(transaction: txn),
     );
   }
+}
+
+class _DaySection {
+  _DaySection({required this.key, required this.day, required this.txns});
+  final String key;
+  final DateTime day;
+  final List<FinancialTransaction> txns;
 }

@@ -90,6 +90,9 @@ class MoneyWidgetProvider : AppWidgetProvider() {
 
             val headerDate = payload.optString("headerDateLabel", "Today")
             val limitStatus = payload.optString("limitStatus", "No Limit")
+            val widgetMode = payload.optString("widgetMode", "summary")
+            val isEmptyCardState = payload.optBoolean("isEmptyCardState", false)
+            val scopeLabel = payload.optString("scopeLabel", "All Cards")
             val todayDisplay = payload.optString("todayDisplay", "₹0")
             val todayCombinedPaise = payload.optLong("todayCombinedSpendPaise", 0L)
             val todaySplitDisplay = payload.optString("todaySplitDisplay", "Card ₹0 · UPI ₹0")
@@ -97,6 +100,9 @@ class MoneyWidgetProvider : AppWidgetProvider() {
             val periodSpend = payload.optString("periodSpendDisplay", "₹0")
             val limitDisplay = payload.optString("limitDisplay", "No Limit")
             val remainingDisplay = payload.optString("remainingDisplay", "Set Monthly Limit")
+            val totalOutstandingDisplay = payload.optString("totalOutstandingDisplay", "₹0")
+            val billsRemainingDisplay = payload.optString("billsRemainingDisplay", "₹0")
+            val earliestDueDateLabel = payload.optString("earliestDueDateLabel", "None")
             val isOverLimit = payload.optBoolean("isOverLimit", false)
             val progress = (payload.optDouble("progressRatio", 0.0) * 100.0).toInt().coerceIn(0, 100)
             val billInLabel = payload.optString("billInLabel", "19 Days")
@@ -110,45 +116,113 @@ class MoneyWidgetProvider : AppWidgetProvider() {
                 when (limitStatus) {
                     "Over Limit" -> debtRed
                     "Near Limit" -> warnAmber
-                    "Locked" -> secondaryText
+                    "Locked", "Hidden", "No Cards" -> secondaryText
                     else -> okTeal
                 }
             )
 
-            views.setTextViewText(R.id.widget_today_amount, todayDisplay)
-            views.setTextColor(
-                R.id.widget_today_amount,
-                if (!isMasked && todayCombinedPaise > 0L) debtRed else primaryText
-            )
-            views.setTextViewText(R.id.widget_today_split, todaySplitDisplay)
-            views.setTextViewText(R.id.widget_unbilled, "Unbilled Card: $unbilledDisplay")
-
-            val progressHeader = if (limitDisplay == "No Limit") {
-                "Period: $periodSpend"
+            if (isMasked) {
+                views.setTextViewText(R.id.widget_today_label, "Hidden")
+                views.setTextViewText(R.id.widget_today_amount, "••••")
+                views.setTextColor(R.id.widget_today_amount, primaryText)
+                views.setTextViewText(R.id.widget_today_split, remainingDisplay)
+                views.setTextViewText(R.id.widget_unbilled, "Card Spend: ••••")
+                views.setTextViewText(R.id.widget_period_spend, "Balances Hidden")
+                views.setTextViewText(R.id.widget_remaining, remainingDisplay)
+                views.setTextColor(R.id.widget_remaining, primaryText)
+                views.setProgressBar(R.id.widget_progress_bar, 100, 0, false)
+                views.setTextViewText(R.id.widget_bill_in, "••")
+                views.setTextViewText(R.id.widget_bank_balance, "••••")
+                views.setTextViewText(R.id.widget_balance_label, "Bank Balance")
+                views.setTextColor(R.id.widget_balance_label, secondaryText)
+            } else if (isEmptyCardState) {
+                views.setTextViewText(R.id.widget_today_label, "Credit Cards")
+                views.setTextViewText(R.id.widget_today_amount, "Set Up")
+                views.setTextColor(R.id.widget_today_amount, secondaryText)
+                views.setTextViewText(R.id.widget_today_split, "No Visible Cards")
+                views.setTextViewText(R.id.widget_unbilled, "Restore Or Add Card In App")
+                views.setTextViewText(R.id.widget_period_spend, "No Cards")
+                views.setTextViewText(R.id.widget_remaining, "No Cards / Set Up")
+                views.setTextColor(R.id.widget_remaining, secondaryText)
+                views.setProgressBar(R.id.widget_progress_bar, 100, 0, false)
+                views.setTextViewText(R.id.widget_bill_in, "Set Up")
+                views.setTextViewText(R.id.widget_bank_balance, bankBalanceDisplay)
+                views.setTextViewText(R.id.widget_balance_label, "Bank Balance")
+                views.setTextColor(R.id.widget_balance_label, secondaryText)
+            } else if (widgetMode == "card_summary" || widgetMode == "card_payday") {
+                views.setTextViewText(R.id.widget_today_label, scopeLabel)
+                views.setTextViewText(R.id.widget_today_amount, totalOutstandingDisplay)
+                views.setTextColor(R.id.widget_today_amount, primaryText)
+                views.setTextViewText(
+                    R.id.widget_today_split,
+                    "Cycle: $unbilledDisplay · Bills: $billsRemainingDisplay"
+                )
+                views.setTextViewText(
+                    R.id.widget_unbilled,
+                    "Due: $earliestDueDateLabel"
+                )
+                val progressHeader = if (limitDisplay == "No Limit") {
+                    "Cycle: $unbilledDisplay"
+                } else {
+                    "$unbilledDisplay / $limitDisplay"
+                }
+                views.setTextViewText(R.id.widget_period_spend, progressHeader)
+                views.setTextViewText(
+                    R.id.widget_remaining,
+                    if (isOverLimit) "$remainingDisplay •" else remainingDisplay
+                )
+                views.setTextColor(
+                    R.id.widget_remaining,
+                    if (isOverLimit) debtRed else primaryText
+                )
+                views.setProgressBar(R.id.widget_progress_bar, 100, progress, false)
+                views.setTextViewText(R.id.widget_bill_in, billInLabel)
+                views.setTextViewText(R.id.widget_bank_balance, bankBalanceDisplay)
+                views.setTextViewText(
+                    R.id.widget_balance_label,
+                    if (lowBalanceAlert) "● Low Balance" else "Bank Balance"
+                )
+                views.setTextColor(
+                    R.id.widget_balance_label,
+                    if (lowBalanceAlert) debtRed else secondaryText
+                )
             } else {
-                "$periodSpend / $limitDisplay"
-            }
-            views.setTextViewText(R.id.widget_period_spend, progressHeader)
-            views.setTextViewText(
-                R.id.widget_remaining,
-                if (isOverLimit && !isMasked) "$remainingDisplay •" else remainingDisplay
-            )
-            views.setTextColor(
-                R.id.widget_remaining,
-                if (isOverLimit && !isMasked) debtRed else primaryText
-            )
-            views.setProgressBar(R.id.widget_progress_bar, 100, if (isMasked) 0 else progress, false)
+                views.setTextViewText(R.id.widget_today_label, "Spent Today")
+                views.setTextViewText(R.id.widget_today_amount, todayDisplay)
+                views.setTextColor(
+                    R.id.widget_today_amount,
+                    if (todayCombinedPaise > 0L) debtRed else primaryText
+                )
+                views.setTextViewText(R.id.widget_today_split, todaySplitDisplay)
+                views.setTextViewText(R.id.widget_unbilled, "Unbilled Card: $unbilledDisplay")
 
-            views.setTextViewText(R.id.widget_bill_in, billInLabel)
-            views.setTextViewText(R.id.widget_bank_balance, bankBalanceDisplay)
-            views.setTextViewText(
-                R.id.widget_balance_label,
-                if (lowBalanceAlert) "● Low Balance" else "Bank Balance"
-            )
-            views.setTextColor(
-                R.id.widget_balance_label,
-                if (lowBalanceAlert) debtRed else secondaryText
-            )
+                val progressHeader = if (limitDisplay == "No Limit") {
+                    "Period: $periodSpend"
+                } else {
+                    "$periodSpend / $limitDisplay"
+                }
+                views.setTextViewText(R.id.widget_period_spend, progressHeader)
+                views.setTextViewText(
+                    R.id.widget_remaining,
+                    if (isOverLimit) "$remainingDisplay •" else remainingDisplay
+                )
+                views.setTextColor(
+                    R.id.widget_remaining,
+                    if (isOverLimit) debtRed else primaryText
+                )
+                views.setProgressBar(R.id.widget_progress_bar, 100, progress, false)
+
+                views.setTextViewText(R.id.widget_bill_in, billInLabel)
+                views.setTextViewText(R.id.widget_bank_balance, bankBalanceDisplay)
+                views.setTextViewText(
+                    R.id.widget_balance_label,
+                    if (lowBalanceAlert) "● Low Balance" else "Bank Balance"
+                )
+                views.setTextColor(
+                    R.id.widget_balance_label,
+                    if (lowBalanceAlert) debtRed else secondaryText
+                )
+            }
 
             // Deep link body -> smsworkbench://today
             val todayIntent = Intent(context, MainActivity::class.java).apply {

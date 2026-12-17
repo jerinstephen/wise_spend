@@ -1,12 +1,14 @@
 import 'package:timezone/timezone.dart' as tz;
 import '../../core/time_utils.dart';
 import '../models/financial_models.dart';
+import 'card_billing_summary.dart';
 import 'spending_ledger.dart';
 
 class CommitmentEvaluation {
   const CommitmentEvaluation({
     required this.combinedBankBalancePaise,
     required this.remainingObligationsPaise,
+    this.cardLiabilityPaise = 0,
     required this.afterCommitmentsPaise,
     required this.matchedCommitments,
     required this.unmatchedCommitments,
@@ -16,6 +18,7 @@ class CommitmentEvaluation {
 
   final int? combinedBankBalancePaise;
   final int remainingObligationsPaise;
+  final int cardLiabilityPaise;
 
   /// Null if bank balance is missing/unavailable. Negative value indicates a shortfall.
   final int? afterCommitmentsPaise;
@@ -43,11 +46,12 @@ class WeeklyAllowanceStatus {
   final tz.TZDateTime weekStart;
 }
 
-/// Pure Dart engine for obligations, After Commitments, and Monday-reset Weekly Allowance.
+/// Pure Dart engine for obligations, card liability, After Commitments,
+/// and Monday-reset Weekly Allowance.
 class CommitmentEngine {
   const CommitmentEngine._();
 
-  /// Evaluates included obligations against combined bank cash and matched payments.
+  /// Evaluates included obligations and card liability against combined bank cash.
   ///
   /// Matched bill payments (whether dated before or after a balance observation)
   /// are excluded from remaining obligations so they are never deducted twice.
@@ -56,6 +60,7 @@ class CommitmentEngine {
     required Iterable<CommitmentItem> commitments,
     required Iterable<FinancialTransaction> transactions,
     required tz.TZDateTime asOf,
+    Iterable<CardBillingDetail> cardDetails = const [],
   }) {
     final validTxnIds = transactions
         .where((t) => !t.isDuplicate && t.flow != FlowType.excluded)
@@ -66,6 +71,7 @@ class CommitmentEngine {
     final unmatched = <CommitmentItem>[];
     final overdue = <CommitmentItem>[];
     final uncertain = <CommitmentItem>[];
+    final cardsCoveredByCommitments = <String>{};
     var remainingObligationsPaise = 0;
 
     final todayStart = WorkbenchTime.startOfDay(asOf);
@@ -91,16 +97,27 @@ class CommitmentEngine {
       if (item.isIncluded && !item.isReminderOnly) {
         unmatched.add(item);
         remainingObligationsPaise += item.amountPaise;
+        if (item.cardAccountId != null) {
+          cardsCoveredByCommitments.add(item.cardAccountId!);
+        }
       }
     }
 
+    var cardLiabilityPaise = 0;
+    for (final detail in cardDetails) {
+      if (cardsCoveredByCommitments.contains(detail.card.id)) continue;
+      cardLiabilityPaise += detail.deductionsLiabilityPaise;
+    }
+
+    final totalReserved = remainingObligationsPaise + cardLiabilityPaise;
     final int? afterCommitmentsPaise = combinedBankBalancePaise == null
         ? null
-        : combinedBankBalancePaise - remainingObligationsPaise;
+        : combinedBankBalancePaise - totalReserved;
 
     return CommitmentEvaluation(
       combinedBankBalancePaise: combinedBankBalancePaise,
-      remainingObligationsPaise: remainingObligationsPaise,
+      remainingObligationsPaise: totalReserved,
+      cardLiabilityPaise: cardLiabilityPaise,
       afterCommitmentsPaise: afterCommitmentsPaise,
       matchedCommitments: matched,
       unmatchedCommitments: unmatched,

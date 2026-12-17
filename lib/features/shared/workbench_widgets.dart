@@ -56,7 +56,7 @@ class AmountText extends ConsumerWidget {
 
     final String text;
     if (masked) {
-      text = '••••';
+      text = '₹ ••••••';
     } else if (paise == null) {
       text = unavailableLabel;
     } else {

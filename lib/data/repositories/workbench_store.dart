@@ -17,13 +17,17 @@ class WorkbenchPreferences {
     this.defaultCloseDay = 19,
     this.themeName = 'system',
     this.amountsHidden = false,
+    this.widgetAmountsHidden = false,
     this.pinEnabled = false,
     this.biometricEnabled = false,
     this.proEntitlementActive = false,
     this.lastSyncAt,
     this.lastSmsSyncMs,
     this.nextPaydayAt,
+    this.savingsToProtectPaise = 0,
     this.categoryBudgetsPaise = const {},
+    this.customCategories = const [],
+    this.autoLabelObvious = false,
     this.contactsOptIn = false,
     this.expenseLocationOptIn = false,
   });
@@ -34,15 +38,33 @@ class WorkbenchPreferences {
   final int defaultCloseDay;
   final String themeName; // light, dark, amoled, system
   final bool amountsHidden;
+  final bool widgetAmountsHidden;
   final bool pinEnabled;
   final bool biometricEnabled;
   final bool proEntitlementActive;
   final DateTime? lastSyncAt;
   final int? lastSmsSyncMs;
   final DateTime? nextPaydayAt;
+  final int savingsToProtectPaise;
   final Map<String, int> categoryBudgetsPaise;
+  final List<String> customCategories;
+  final bool autoLabelObvious;
   final bool contactsOptIn;
   final bool expenseLocationOptIn;
+}
+
+class BatchLabelUndoToken {
+  const BatchLabelUndoToken({
+    required this.payee,
+    required this.newCategory,
+    required this.previousTransactions,
+    required this.previousRule,
+  });
+
+  final String payee;
+  final String newCategory;
+  final List<FinancialTransaction> previousTransactions;
+  final PayeeRuleRow? previousRule;
 }
 
 /// Coordinates Drift persistence, serialized journal mutations, saved summaries,
@@ -92,6 +114,12 @@ class WorkbenchStore {
         if (v != null && v > 0) categoryBudgets[entry.key] = v;
       }
     }
+    final customCatsRaw = map['customCategoriesJson'];
+    final customCats = customCatsRaw == null || customCatsRaw.isEmpty
+        ? <String>[]
+        : (jsonDecode(customCatsRaw) as List<dynamic>)
+            .map((e) => e.toString())
+            .toList(growable: false);
     return WorkbenchPreferences(
       weeklyLimitPaise:
           int.tryParse(map['weeklyLimitPaise'] ?? '') ?? 500000,
@@ -101,6 +129,7 @@ class WorkbenchStore {
       defaultCloseDay: int.tryParse(map['defaultCloseDay'] ?? '') ?? 19,
       themeName: map['themeName'] ?? 'system',
       amountsHidden: map['amountsHidden'] == 'true',
+      widgetAmountsHidden: map['widgetAmountsHidden'] == 'true',
       pinEnabled: map['pinEnabled'] == 'true',
       biometricEnabled: map['biometricEnabled'] == 'true',
       proEntitlementActive: map['proEntitlementActive'] == 'true',
@@ -111,7 +140,11 @@ class WorkbenchStore {
       nextPaydayAt: map['nextPaydayAt'] != null
           ? DateTime.tryParse(map['nextPaydayAt']!)
           : null,
+      savingsToProtectPaise:
+          int.tryParse(map['savingsToProtectPaise'] ?? '') ?? 0,
       categoryBudgetsPaise: categoryBudgets,
+      customCategories: customCats,
+      autoLabelObvious: map['autoLabelObvious'] == 'true',
       contactsOptIn: map['contactsOptIn'] == 'true',
       expenseLocationOptIn: map['expenseLocationOptIn'] == 'true',
     );
@@ -125,6 +158,31 @@ class WorkbenchStore {
               value: Value(value),
             ),
           );
+      _revision++;
+    });
+  }
+
+  /// Toggles an account/card's active inclusion without deleting SMS or history.
+  Future<void> setAccountIncluded(String accountId, bool isIncluded) {
+    return _serializeWrite(() async {
+      await (db.update(db.accounts)..where((a) => a.id.equals(accountId))).write(
+        AccountsCompanion(isIncluded: Value(isIncluded)),
+      );
+      _revision++;
+    });
+  }
+
+  /// Sets a manual bank balance override stamped with the current time.
+  Future<void> setManualBankBalance(String accountId, int? balancePaise) {
+    return _serializeWrite(() async {
+      await (db.update(db.accounts)..where((a) => a.id.equals(accountId))).write(
+        AccountsCompanion(
+          manualBalancePaise: Value(balancePaise),
+          manualBalanceUpdatedAt: Value(
+            balancePaise != null ? _clock.now().toUtc() : null,
+          ),
+        ),
+      );
       _revision++;
     });
   }
@@ -152,6 +210,7 @@ class WorkbenchStore {
             last4: r.last4,
             kind: AccountKind.fromStorage(r.kind),
             manualBalancePaise: r.manualBalancePaise,
+            manualBalanceUpdatedAt: r.manualBalanceUpdatedAt?.toUtc(),
             creditLimitPaise: r.creditLimitPaise,
             statementCloseDay: r.statementCloseDay,
             dueDay: r.dueDay,
@@ -169,6 +228,7 @@ class WorkbenchStore {
             observedAt: r.observedAt.toUtc(),
             balancePaise: r.balancePaise,
             availableCreditPaise: r.availableCreditPaise,
+            reportedOutstandingPaise: r.reportedOutstandingPaise,
             sourceId: r.sourceId,
             isValid: r.isValid,
           ),
@@ -189,6 +249,7 @@ class WorkbenchStore {
             statementBalancePaise: r.statementBalancePaise,
             minimumDuePaise: r.minimumDuePaise,
             aprBps: r.aprBps,
+            isEmiOffer: r.isEmiOffer,
           ),
         )
         .toList(growable: false);
@@ -238,6 +299,8 @@ class WorkbenchStore {
       insightsYear: insightsYear,
       insightsMonth: insightsMonth,
       revision: _revision,
+      savingsToProtectPaise: prefs.savingsToProtectPaise,
+      nextPaydayUtc: prefs.nextPaydayAt,
     );
 
     final snapshot = useIsolate
@@ -367,6 +430,85 @@ class WorkbenchStore {
     });
   }
 
+  Future<BatchLabelUndoToken> batchLabelPayee({
+    required String payee,
+    required String category,
+    required FlowType flow,
+  }) {
+    return _serializeWrite(() async {
+      final previousTxns = <FinancialTransaction>[];
+      PayeeRuleRow? previousRule;
+      await db.transaction(() async {
+        final now = _clock.now().toUtc();
+        final id = 'rule_${payee.toLowerCase().hashCode}';
+        previousRule = await (db.select(db.payeeRules)
+              ..where((r) => r.id.equals(id)))
+            .getSingleOrNull();
+        await db.into(db.payeeRules).insertOnConflictUpdate(
+              PayeeRulesCompanion(
+                id: Value(id),
+                payeePattern: Value(payee),
+                category: Value(category),
+                flow: Value(flow.storageKey),
+                updatedAt: Value(now),
+              ),
+            );
+
+        final matchingRows = await (db.select(db.transactions)
+              ..where(
+                (t) =>
+                    t.payee.equals(payee) &
+                    t.hasExplicitUserChoice.equals(false),
+              ))
+            .get();
+
+        for (final row in matchingRows) {
+          final prev = WorkbenchDatabase.transactionFromRow(row);
+          previousTxns.add(prev);
+          final updated = prev.copyWith(category: category, flow: flow);
+          await db.into(db.transactions).insertOnConflictUpdate(
+                WorkbenchDatabase.transactionToCompanion(updated),
+              );
+        }
+      });
+      _revision++;
+      return BatchLabelUndoToken(
+        payee: payee,
+        newCategory: category,
+        previousTransactions: previousTxns,
+        previousRule: previousRule,
+      );
+    });
+  }
+
+  Future<void> restoreBatchLabelUndo(BatchLabelUndoToken token) {
+    return _serializeWrite(() async {
+      await db.transaction(() async {
+        final id = 'rule_${token.payee.toLowerCase().hashCode}';
+        if (token.previousRule == null) {
+          await (db.delete(db.payeeRules)..where((r) => r.id.equals(id))).go();
+        } else {
+          final prev = token.previousRule!;
+          await db.into(db.payeeRules).insertOnConflictUpdate(
+                PayeeRulesCompanion(
+                  id: Value(prev.id),
+                  payeePattern: Value(prev.payeePattern),
+                  category: Value(prev.category),
+                  flow: Value(prev.flow),
+                  updatedAt: Value(prev.updatedAt),
+                ),
+              );
+        }
+        for (final txn in token.previousTransactions) {
+          await db.into(db.transactions).insertOnConflictUpdate(
+                WorkbenchDatabase.transactionToCompanion(txn),
+              );
+        }
+      });
+      _revision++;
+    });
+  }
+
   Future<int> ingestParsedResults(List<ParsedSmsResult> results) {
     return _serializeWrite(() async {
       var insertedCount = 0;
@@ -409,6 +551,9 @@ class WorkbenchStore {
                     last4: Value(acc.last4),
                     kind: Value(acc.kind.storageKey),
                     manualBalancePaise: Value(acc.manualBalancePaise),
+                    manualBalanceUpdatedAt: Value(
+                      acc.manualBalanceUpdatedAt?.toUtc(),
+                    ),
                     creditLimitPaise: Value(acc.creditLimitPaise),
                     statementCloseDay: Value(acc.statementCloseDay),
                     dueDay: Value(acc.dueDay),
@@ -427,8 +572,26 @@ class WorkbenchStore {
                     observedAt: Value(obs.observedAt.toUtc()),
                     balancePaise: Value(obs.balancePaise),
                     availableCreditPaise: Value(obs.availableCreditPaise),
+                    reportedOutstandingPaise:
+                        Value(obs.reportedOutstandingPaise),
                     sourceId: Value(obs.sourceId),
                     isValid: Value(obs.isValid),
+                  ),
+                );
+          }
+          if (item.discoveredStatement != null) {
+            final stmt = item.discoveredStatement!;
+            await db.into(db.cardStatements).insertOnConflictUpdate(
+                  CardStatementsCompanion(
+                    id: Value(stmt.id),
+                    cardAccountId: Value(stmt.cardAccountId),
+                    cycleStart: Value(stmt.cycleStart.toUtc()),
+                    cycleClose: Value(stmt.cycleClose.toUtc()),
+                    dueDate: Value(stmt.dueDate.toUtc()),
+                    statementBalancePaise: Value(stmt.statementBalancePaise),
+                    minimumDuePaise: Value(stmt.minimumDuePaise),
+                    aprBps: Value(stmt.aprBps),
+                    isEmiOffer: Value(stmt.isEmiOffer),
                   ),
                 );
           }
@@ -482,6 +645,9 @@ class WorkbenchStore {
               last4: Value(account.last4),
               kind: Value(account.kind.storageKey),
               manualBalancePaise: Value(account.manualBalancePaise),
+              manualBalanceUpdatedAt: Value(
+                account.manualBalanceUpdatedAt?.toUtc(),
+              ),
               creditLimitPaise: Value(account.creditLimitPaise),
               statementCloseDay: Value(account.statementCloseDay),
               dueDay: Value(account.dueDay),
@@ -531,6 +697,7 @@ class WorkbenchStore {
               observedAt: Value(obs.observedAt.toUtc()),
               balancePaise: Value(obs.balancePaise),
               availableCreditPaise: Value(obs.availableCreditPaise),
+              reportedOutstandingPaise: Value(obs.reportedOutstandingPaise),
               sourceId: Value(obs.sourceId),
               isValid: Value(obs.isValid),
             ),
@@ -551,6 +718,7 @@ class WorkbenchStore {
               statementBalancePaise: Value(stmt.statementBalancePaise),
               minimumDuePaise: Value(stmt.minimumDuePaise),
               aprBps: Value(stmt.aprBps),
+              isEmiOffer: Value(stmt.isEmiOffer),
             ),
           );
       _revision++;
@@ -607,6 +775,7 @@ class WorkbenchStore {
             last4: r.last4,
             kind: AccountKind.fromStorage(r.kind),
             manualBalancePaise: r.manualBalancePaise,
+            manualBalanceUpdatedAt: r.manualBalanceUpdatedAt?.toUtc(),
             creditLimitPaise: r.creditLimitPaise,
             statementCloseDay: r.statementCloseDay,
             dueDay: r.dueDay,
@@ -625,6 +794,7 @@ class WorkbenchStore {
     int? monthlyLimitPaise,
     int? statementDayOverride,
     int lowBalanceThresholdPaise = 600000,
+    String widgetMode = 'summary',
   }) {
     return _serializeWrite(() async {
       final existing = await (db.select(db.widgetPlacements)
@@ -640,6 +810,7 @@ class WorkbenchStore {
               monthlyLimitPaise: Value(monthlyLimitPaise),
               statementDayOverride: Value(statementDayOverride),
               lowBalanceThresholdPaise: Value(lowBalanceThresholdPaise),
+              widgetMode: Value(widgetMode),
               ownerToken: Value(ownerToken),
               updatedAt: Value(_clock.now().toUtc()),
             ),

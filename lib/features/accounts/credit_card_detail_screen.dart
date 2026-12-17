@@ -105,6 +105,20 @@ class CreditCardDetailScreen extends ConsumerWidget {
               ),
               const SizedBox(height: 12),
               SummaryMetricCard(
+                title: 'Total Card Outstanding',
+                subtitle: prefs?.amountsHidden == true
+                    ? 'Limit •••• · Deductions Liability ••••'
+                    : (detail.effectiveCreditLimitPaise != null
+                        ? 'Limit ${MoneyFormat.formatPaise(detail.effectiveCreditLimitPaise!)} · Deductions Liability ${MoneyFormat.formatPaise(detail.deductionsLiabilityPaise)}'
+                        : 'Deductions Liability ${MoneyFormat.formatPaise(detail.deductionsLiabilityPaise)}'),
+                child: AmountText(
+                  detail.totalOutstandingPaise,
+                  debtHighlight: detail.totalOutstandingPaise > 0,
+                  style: Theme.of(context).textTheme.headlineSmall,
+                ),
+              ),
+              const SizedBox(height: 12),
+              SummaryMetricCard(
                 title: 'Available Credit',
                 subtitle: detail.missingLimitSetting
                     ? 'Missing Credit Limit Setting'
@@ -178,8 +192,10 @@ class CreditCardDetailScreen extends ConsumerWidget {
           ? (card.creditLimitPaise! / 100).toStringAsFixed(0)
           : '',
     );
-    final closeDayCtrl =
-        TextEditingController(text: card.statementCloseDay.toString());
+    final closeDayCtrl = TextEditingController(
+      text: (card.statementCloseDay > 0 ? card.statementCloseDay : 19)
+          .toString(),
+    );
     final aprCtrl = TextEditingController(
       text: card.aprBps != null ? (card.aprBps! / 100).toStringAsFixed(2) : '',
     );
@@ -238,8 +254,10 @@ class CreditCardDetailScreen extends ConsumerWidget {
     final limitPaise = limitCtrl.text.trim().isNotEmpty
         ? MoneyFormat.parseRupeesToPaise(limitCtrl.text)
         : null;
+    final fallbackDay =
+        card.statementCloseDay > 0 ? card.statementCloseDay : 19;
     final closeDay =
-        (int.tryParse(closeDayCtrl.text.trim()) ?? card.statementCloseDay)
+        (int.tryParse(closeDayCtrl.text.trim()) ?? fallbackDay)
             .clamp(1, 31);
     final aprBps = aprCtrl.text.trim().isNotEmpty
         ? MoneyFormat.parseRupeesToPaise(aprCtrl.text)

@@ -35,6 +35,7 @@ class Accounts extends Table {
   TextColumn get last4 => text()();
   TextColumn get kind => text()();
   IntColumn get manualBalancePaise => integer().nullable()();
+  DateTimeColumn get manualBalanceUpdatedAt => dateTime().nullable()();
   IntColumn get creditLimitPaise => integer().nullable()();
   IntColumn get statementCloseDay => integer().withDefault(const Constant(19))();
   IntColumn get dueDay => integer().nullable()();
@@ -52,6 +53,7 @@ class BalanceObservations extends Table {
   DateTimeColumn get observedAt => dateTime()();
   IntColumn get balancePaise => integer()();
   IntColumn get availableCreditPaise => integer().nullable()();
+  IntColumn get reportedOutstandingPaise => integer().nullable()();
   TextColumn get sourceId => text().nullable()();
   BoolColumn get isValid => boolean().withDefault(const Constant(true))();
 
@@ -91,6 +93,7 @@ class Transactions extends Table {
   TextColumn get sourceRecordId => text().nullable()();
   BoolColumn get hasExplicitUserChoice => boolean().withDefault(const Constant(false))();
   TextColumn get locationLabel => text().nullable()();
+  TextColumn get referenceNumber => text().nullable()();
 
   @override
   Set<Column> get primaryKey => {id};
@@ -131,6 +134,7 @@ class CardStatements extends Table {
   IntColumn get statementBalancePaise => integer()();
   IntColumn get minimumDuePaise => integer()();
   IntColumn get aprBps => integer().nullable()();
+  BoolColumn get isEmiOffer => boolean().withDefault(const Constant(false))();
 
   @override
   Set<Column> get primaryKey => {id};
@@ -216,6 +220,7 @@ class WidgetPlacements extends Table {
   IntColumn get monthlyLimitPaise => integer().nullable()();
   IntColumn get statementDayOverride => integer().nullable()();
   IntColumn get lowBalanceThresholdPaise => integer().withDefault(const Constant(600000))();
+  TextColumn get widgetMode => text().withDefault(const Constant('summary'))();
   TextColumn get ownerToken => text()();
   DateTimeColumn get updatedAt => dateTime()();
 
@@ -267,7 +272,7 @@ class WorkbenchDatabase extends _$WorkbenchDatabase {
       : super(executor ?? _openAppPrivateDatabase());
 
   @override
-  int get schemaVersion => 12;
+  int get schemaVersion => 14;
 
   @override
   MigrationStrategy get migration => MigrationStrategy(
@@ -289,6 +294,40 @@ class WorkbenchDatabase extends _$WorkbenchDatabase {
             );
             await customStatement(
               'UPDATE transactions SET effective_personal_paise = MAX(0, COALESCE(personal_share_paise, amount_paise) - refund_adjustment_paise) WHERE effective_personal_paise = 0 AND amount_paise > 0',
+            );
+          }
+          if (from < 13) {
+            await _ensureColumn(
+              m,
+              transactions,
+              transactions.referenceNumber,
+            );
+            await _ensureColumn(
+              m,
+              balanceObservations,
+              balanceObservations.reportedOutstandingPaise,
+            );
+            final stmtExists = await customSelect(
+              "SELECT name FROM sqlite_master WHERE type='table' AND name='card_statements'",
+            ).getSingleOrNull();
+            if (stmtExists != null) {
+              await _ensureColumn(
+                m,
+                cardStatements,
+                cardStatements.isEmiOffer,
+              );
+            }
+          }
+          if (from < 14) {
+            await _ensureColumn(
+              m,
+              accounts,
+              accounts.manualBalanceUpdatedAt,
+            );
+            await _ensureColumn(
+              m,
+              widgetPlacements,
+              widgetPlacements.widgetMode,
             );
           }
           for (final table in allTables) {
@@ -323,6 +362,10 @@ class WorkbenchDatabase extends _$WorkbenchDatabase {
     GeneratedColumn column,
   ) async {
     final tableName = table.actualTableName;
+    final tableExists = await customSelect(
+      "SELECT name FROM sqlite_master WHERE type='table' AND name='$tableName'",
+    ).getSingleOrNull();
+    if (tableExists == null) return;
     final existing = await customSelect('PRAGMA table_info($tableName)').get();
     final names = existing.map((row) => row.read<String>('name')).toSet();
     if (!names.contains(column.name)) {
@@ -461,6 +504,7 @@ class WorkbenchDatabase extends _$WorkbenchDatabase {
       sourceRecordId: row.sourceRecordId,
       hasExplicitUserChoice: row.hasExplicitUserChoice,
       locationLabel: row.locationLabel,
+      referenceNumber: row.referenceNumber,
     );
   }
 
@@ -491,6 +535,7 @@ class WorkbenchDatabase extends _$WorkbenchDatabase {
       sourceRecordId: Value(txn.sourceRecordId),
       hasExplicitUserChoice: Value(txn.hasExplicitUserChoice),
       locationLabel: Value(txn.locationLabel),
+      referenceNumber: Value(txn.referenceNumber),
     );
   }
 }

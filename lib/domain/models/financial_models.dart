@@ -69,6 +69,7 @@ class AccountRecord {
     required this.last4,
     required this.kind,
     this.manualBalancePaise,
+    this.manualBalanceUpdatedAt,
     this.creditLimitPaise,
     this.statementCloseDay = 19,
     this.dueDay,
@@ -82,11 +83,46 @@ class AccountRecord {
   final String last4;
   final AccountKind kind;
   final int? manualBalancePaise;
+  final DateTime? manualBalanceUpdatedAt;
   final int? creditLimitPaise;
   final int statementCloseDay;
   final int? dueDay;
   final int? aprBps;
   final bool isIncluded;
+
+  AccountRecord copyWith({
+    String? name,
+    String? institution,
+    String? last4,
+    AccountKind? kind,
+    int? manualBalancePaise,
+    bool clearManualBalance = false,
+    DateTime? manualBalanceUpdatedAt,
+    int? creditLimitPaise,
+    int? statementCloseDay,
+    int? dueDay,
+    int? aprBps,
+    bool? isIncluded,
+  }) {
+    return AccountRecord(
+      id: id,
+      name: name ?? this.name,
+      institution: institution ?? this.institution,
+      last4: last4 ?? this.last4,
+      kind: kind ?? this.kind,
+      manualBalancePaise: clearManualBalance
+          ? null
+          : (manualBalancePaise ?? this.manualBalancePaise),
+      manualBalanceUpdatedAt: clearManualBalance
+          ? null
+          : (manualBalanceUpdatedAt ?? this.manualBalanceUpdatedAt),
+      creditLimitPaise: creditLimitPaise ?? this.creditLimitPaise,
+      statementCloseDay: statementCloseDay ?? this.statementCloseDay,
+      dueDay: dueDay ?? this.dueDay,
+      aprBps: aprBps ?? this.aprBps,
+      isIncluded: isIncluded ?? this.isIncluded,
+    );
+  }
 }
 
 @immutable
@@ -97,6 +133,7 @@ class BalanceObservation {
     required this.observedAt,
     required this.balancePaise,
     this.availableCreditPaise,
+    this.reportedOutstandingPaise,
     this.sourceId,
     this.isValid = true,
   });
@@ -106,6 +143,7 @@ class BalanceObservation {
   final DateTime observedAt;
   final int balancePaise;
   final int? availableCreditPaise;
+  final int? reportedOutstandingPaise;
   final String? sourceId;
   final bool isValid;
 }
@@ -135,6 +173,7 @@ class FinancialTransaction {
     this.sourceRecordId,
     this.hasExplicitUserChoice = false,
     this.locationLabel,
+    this.referenceNumber,
   });
 
   final String id;
@@ -159,6 +198,7 @@ class FinancialTransaction {
   final String? sourceRecordId;
   final bool hasExplicitUserChoice;
   final String? locationLabel;
+  final String? referenceNumber;
 
   /// Effective personal spending amount in paise after splits and refund adjustments.
   int get effectivePersonalAmountPaise {
@@ -198,6 +238,7 @@ class FinancialTransaction {
     String? sourceRecordId,
     bool? hasExplicitUserChoice,
     String? locationLabel,
+    String? referenceNumber,
   }) {
     return FinancialTransaction(
       id: id,
@@ -226,6 +267,7 @@ class FinancialTransaction {
       hasExplicitUserChoice:
           hasExplicitUserChoice ?? this.hasExplicitUserChoice,
       locationLabel: locationLabel ?? this.locationLabel,
+      referenceNumber: referenceNumber ?? this.referenceNumber,
     );
   }
 }
@@ -241,6 +283,7 @@ class CardStatement {
     required this.statementBalancePaise,
     required this.minimumDuePaise,
     this.aprBps,
+    this.isEmiOffer = false,
   });
 
   final String id;
@@ -251,6 +294,7 @@ class CardStatement {
   final int statementBalancePaise;
   final int minimumDuePaise;
   final int? aprBps;
+  final bool isEmiOffer;
 }
 
 @immutable

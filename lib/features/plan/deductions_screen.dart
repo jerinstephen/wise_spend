@@ -13,6 +13,7 @@ class DeductionsScreen extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final snapshotAsync = ref.watch(ledgerSnapshotProvider);
+    final prefs = ref.watch(preferencesProvider).asData?.value;
 
     return Scaffold(
       appBar: AppBar(
@@ -35,8 +36,8 @@ class DeductionsScreen extends ConsumerWidget {
               SummaryMetricCard(
                 title: 'After Commitments',
                 subtitle: eval.isShortfall
-                    ? 'Shortfall — Obligations Exceed Bank Balance'
-                    : 'Bank Balance Less Unmatched Included Obligations',
+                    ? 'Shortfall — Obligations & Card Liability Exceed Bank Balance'
+                    : 'Bank Balance Less Obligations & Card Liability (${prefs?.amountsHidden == true ? '••••' : MoneyFormat.formatPaise(eval.cardLiabilityPaise)})',
                 child: AmountText(
                   eval.afterCommitmentsPaise,
                   debtHighlight: eval.isShortfall,

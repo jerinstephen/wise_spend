@@ -4,385 +4,560 @@ import 'package:go_router/go_router.dart';
 
 import '../../core/money.dart';
 import '../../core/time_utils.dart';
+import '../../core/workbench_theme.dart';
+import '../../domain/engines/category_batch_planner.dart';
 import '../../domain/models/financial_models.dart';
 import '../../providers/workbench_providers.dart';
 import '../shared/workbench_widgets.dart';
 
-class PlanScreen extends ConsumerWidget {
+class PlanScreen extends ConsumerStatefulWidget {
   const PlanScreen({super.key});
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  ConsumerState<PlanScreen> createState() => _PlanScreenState();
+}
+
+class _PlanScreenState extends ConsumerState<PlanScreen> {
+  String _selectedLimitCategory = 'Food';
+  int _stepperPaise = 200000; // ₹2,000 default starter stepper
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = WorkbenchColors.of(context);
     final snapshotAsync = ref.watch(ledgerSnapshotProvider);
     final prefs = ref.watch(preferencesProvider).asData?.value;
+    final masked = prefs?.amountsHidden ?? false;
     final loc = WorkbenchTime.istLocation();
     final now = WorkbenchTime.now(loc, ref.read(clockProvider));
-    const months = [
-      'January',
-      'February',
-      'March',
-      'April',
+    const shortMonths = [
+      'Jan',
+      'Feb',
+      'Mar',
+      'Apr',
       'May',
-      'June',
-      'July',
-      'August',
-      'September',
-      'October',
-      'November',
-      'December',
+      'Jun',
+      'Jul',
+      'Aug',
+      'Sep',
+      'Oct',
+      'Nov',
+      'Dec',
     ];
 
     return Scaffold(
-      appBar: AppBar(
-        title: const Text('Plan'),
-        actions: [
-          TextButton.icon(
-            onPressed: () => context.push('/deductions'),
-            icon: const Icon(Icons.fact_check_outlined),
-            label: const Text('Deductions'),
-          ),
-        ],
-      ),
-      body: snapshotAsync.when(
-        skipLoadingOnReload: true,
-        data: (snapshot) {
-          final monthlyLimit = prefs?.monthlyLimitPaise ?? 2500000;
-          final monthlySpend = snapshot.monthlySpendPaise;
-          final progress = monthlyLimit > 0
-              ? (monthlySpend / monthlyLimit).clamp(0.0, 1.0)
-              : 0.0;
-          final comm = snapshot.commitmentEvaluation;
-          final weekly = snapshot.weeklyAllowance;
-          final budgets = prefs?.categoryBudgetsPaise ?? const {};
+      body: SafeArea(
+        child: snapshotAsync.when(
+          skipLoadingOnReload: true,
+          data: (snapshot) {
+            final comm = snapshot.commitmentEvaluation;
+            final weekly = snapshot.weeklyAllowance;
+            final pace = snapshot.dailyPaceSummary;
+            final budgets = prefs?.categoryBudgetsPaise ?? const {};
 
-          // Payday planning math using integer paise division
-          final paydayUtc = prefs?.nextPaydayAt;
-          final paydayLocal = paydayUtc != null
-              ? WorkbenchTime.startOfDay(WorkbenchTime.toLocal(paydayUtc, loc))
-              : null;
-          final todayStart = WorkbenchTime.startOfDay(now);
-          final daysToPayday = paydayLocal != null
-              ? (paydayLocal.difference(todayStart).inDays).clamp(1, 365)
-              : null;
-          final dailySafePaise = (daysToPayday != null &&
-                  comm.afterCommitmentsPaise != null &&
-                  comm.afterCommitmentsPaise! > 0)
-              ? comm.afterCommitmentsPaise! ~/ daysToPayday
-              : null;
+            final bankCash = snapshot.bankBalanceResult.combinedBalancePaise;
+            final bills = comm.remainingObligationsPaise;
+            final savings = prefs?.savingsToProtectPaise ?? 0;
+            final freeToSpend = pace?.freeToSpendPaise;
+            final dailyPace = pace?.dailyPacePaise ?? 0;
+            final daysToPayday = pace?.daysToPayday ?? 1;
+            final paydayDate = pace?.nextPaydayDate ?? now;
 
-          final categories = {
-            ...snapshot.categoryBreakdown.keys,
-            ...budgets.keys,
-          }.toList()
-            ..sort();
+            final totalAlloc = (bankCash != null && bankCash > 0) ? bankCash : 1;
+            final billsFlex = ((bills / totalAlloc) * 1000).round().clamp(0, 1000);
+            final savingsFlex =
+                ((savings / totalAlloc) * 1000).round().clamp(0, 1000);
+            final freeFlex = ((freeToSpend != null && freeToSpend > 0
+                        ? freeToSpend / totalAlloc
+                        : 0.0) *
+                    1000)
+                .round()
+                .clamp(0, 1000);
 
-          return ListView(
-            padding: const EdgeInsets.all(16),
-            children: [
-              Text(
-                'Period: ${months[now.month - 1]} ${now.year}',
-                style: Theme.of(context).textTheme.labelLarge,
-              ),
-              const SizedBox(height: 12),
-              SummaryMetricCard(
-                title: 'Monthly Spending Pace',
-                subtitle:
-                    'Reserved Commitments: ${prefs?.amountsHidden == true ? '••••' : MoneyFormat.formatPaise(comm.remainingObligationsPaise)}',
-                trailing: TextButton(
-                  onPressed: () => _editLimitDialog(
-                    context,
-                    ref,
-                    title: 'Set Monthly Limit',
-                    currentPaise: monthlyLimit,
-                    onSave: (p) => ref
-                        .read(preferencesProvider.notifier)
-                        .setMonthlyLimitPaise(p),
-                  ),
-                  child: const Text('Edit Limit'),
-                ),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
+            final upcoming = [
+              ...comm.unmatchedCommitments,
+              ...comm.overdueCommitments,
+            ];
+
+            final catList = {
+              ...CategoryBatchPlanner.defaultCategories,
+              ...(prefs?.customCategories ?? const <String>[]),
+            }.toList();
+            if (!catList.contains(_selectedLimitCategory)) {
+              _selectedLimitCategory = catList.first;
+            }
+            final spentInSelected =
+                snapshot.categoryBreakdown[_selectedLimitCategory] ??
+                    (snapshot.categoryBreakdown['Food & Dining'] ?? 0);
+
+            return ListView(
+              padding: const EdgeInsets.fromLTRB(16, 12, 16, 24),
+              children: [
+                Row(
                   children: [
-                    Row(
-                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                      children: [
-                        AmountText(
-                          monthlySpend,
-                          useTrueMinusForPositive: true,
-                          style: Theme.of(context).textTheme.headlineSmall,
-                        ),
-                        AmountText(
-                          monthlyLimit,
-                          style: Theme.of(context).textTheme.titleMedium,
-                        ),
-                      ],
-                    ),
-                    const SizedBox(height: 8),
-                    LinearProgressIndicator(
-                      value: prefs?.amountsHidden == true ? 0 : progress,
-                    ),
-                  ],
-                ),
-              ),
-              const SizedBox(height: 12),
-              SummaryMetricCard(
-                title: 'Safe To Spend (After Commitments)',
-                subtitle: comm.combinedBankBalancePaise == null
-                    ? 'Unavailable Until A Bank Balance Is Available'
-                    : 'Combined Bank Cash Less ${comm.unmatchedCommitments.length} Included Obligations',
-                onTap: () => context.push('/deductions'),
-                child: AmountText(
-                  comm.afterCommitmentsPaise,
-                  debtHighlight: comm.isShortfall,
-                  style: Theme.of(context).textTheme.headlineSmall,
-                ),
-              ),
-              const SizedBox(height: 12),
-              SummaryMetricCard(
-                title: 'Payday Planning',
-                subtitle: paydayLocal == null
-                    ? 'Set Your Next Payday To Calculate Daily Safe Pace'
-                    : '$daysToPayday Days Until ${paydayLocal.day}/${paydayLocal.month}/${paydayLocal.year}',
-                trailing: TextButton(
-                  onPressed: () => _pickPayday(context, ref, paydayLocal ?? now),
-                  child: Text(paydayLocal == null ? 'Set Payday' : 'Change'),
-                ),
-                child: dailySafePaise != null
-                    ? Row(
-                        children: [
-                          AmountText(
-                            dailySafePaise,
-                            style: Theme.of(context).textTheme.titleLarge,
-                          ),
-                          const Text(' / Day Safe Pace'),
-                        ],
-                      )
-                    : Text(
-                        paydayLocal == null
-                            ? 'Payday Not Configured'
-                            : 'Daily Pace Unavailable',
-                        style: Theme.of(context).textTheme.titleMedium,
-                      ),
-              ),
-              const SizedBox(height: 12),
-              SummaryMetricCard(
-                title: 'Weekly Allowance',
-                subtitle: 'Resets Every Monday With No Carryover',
-                trailing: TextButton(
-                  onPressed: () => _editLimitDialog(
-                    context,
-                    ref,
-                    title: 'Set Weekly Allowance',
-                    currentPaise: weekly.weeklyLimitPaise,
-                    onSave: (p) => ref
-                        .read(preferencesProvider.notifier)
-                        .setWeeklyLimitPaise(p),
-                  ),
-                  child: const Text('Edit Weekly'),
-                ),
-                child: AmountText(
-                  weekly.remainingPaise,
-                  debtHighlight: weekly.remainingPaise < 0,
-                  style: Theme.of(context).textTheme.titleLarge,
-                ),
-              ),
-              const SizedBox(height: 16),
-              Row(
-                children: [
-                  Expanded(
-                    child: Text(
-                      'Category Budgets',
-                      style: Theme.of(context).textTheme.titleMedium,
-                    ),
-                  ),
-                  TextButton.icon(
-                    onPressed: () => _setCategoryBudgetDialog(context, ref),
-                    icon: const Icon(Icons.add, size: 18),
-                    label: const Text('Set Budget'),
-                  ),
-                ],
-              ),
-              const SizedBox(height: 8),
-              if (categories.isEmpty)
-                const Card(
-                  child: Padding(
-                    padding: EdgeInsets.all(16),
-                    child: Text('No Category Spending Or Budgets Recorded This Month.'),
-                  ),
-                )
-              else
-                ...categories.map((cat) {
-                  final spent = snapshot.categoryBreakdown[cat] ?? 0;
-                  final limit = budgets[cat];
-                  final ratio = (limit != null && limit > 0)
-                      ? (spent / limit).clamp(0.0, 1.0)
-                      : null;
-                  return Card(
-                    margin: const EdgeInsets.only(bottom: 8),
-                    child: Padding(
-                      padding: const EdgeInsets.all(14),
+                    Expanded(
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
-                          Row(
-                            children: [
-                              Expanded(
-                                child: Text(
-                                  cat,
-                                  style: Theme.of(context).textTheme.titleSmall,
-                                ),
-                              ),
-                              AmountText(
-                                spent,
-                                useTrueMinusForPositive: true,
-                              ),
-                              if (limit != null) ...[
-                                const Text(' / '),
-                                AmountText(limit),
-                              ],
-                            ],
+                          Text(
+                            'Plan',
+                            style: Theme.of(context)
+                                .textTheme
+                                .headlineMedium
+                                ?.copyWith(fontWeight: FontWeight.w800),
                           ),
-                          if (ratio != null) ...[
-                            const SizedBox(height: 8),
-                            LinearProgressIndicator(
-                              value: prefs?.amountsHidden == true ? 0 : ratio,
-                            ),
-                          ],
+                          const SizedBox(height: 2),
+                          Text(
+                            '$daysToPayday Days To Payday · ${paydayDate.day} ${shortMonths[paydayDate.month - 1]}',
+                            style: TextStyle(color: colors.textMuted),
+                          ),
                         ],
                       ),
                     ),
-                  );
-                }),
-              const SizedBox(height: 16),
-              Row(
-                children: [
-                  Expanded(
-                    child: Text(
-                      'Bills & Reminders',
-                      style: Theme.of(context).textTheme.titleMedium,
+                    TextButton.icon(
+                      onPressed: () => context.push('/deductions'),
+                      icon: const Icon(Icons.fact_check_outlined, size: 18),
+                      label: const Text('Deductions'),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 16),
+                // Until Payday Allocation Card (Page 6)
+                Card(
+                  child: Padding(
+                    padding: const EdgeInsets.all(18),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          bankCash != null
+                              ? 'Your ${MoneyFormat.formatPaise(bankCash, masked: masked)} Until Payday'
+                              : 'Payday Allocation',
+                          style: TextStyle(
+                            color: colors.textMuted,
+                            fontSize: 12,
+                            fontWeight: FontWeight.w700,
+                          ),
+                        ),
+                        const SizedBox(height: 12),
+                        ClipRRect(
+                          borderRadius: BorderRadius.circular(99),
+                          child: SizedBox(
+                            height: 10,
+                            child: Row(
+                              children: [
+                                if (billsFlex > 0)
+                                  Expanded(
+                                    flex: billsFlex,
+                                    child: Container(
+                                      color: colors.lavenderAccent,
+                                    ),
+                                  ),
+                                if (savingsFlex > 0)
+                                  Expanded(
+                                    flex: savingsFlex,
+                                    child: Container(
+                                      color: colors.pinkAccent,
+                                    ),
+                                  ),
+                                Expanded(
+                                  flex: freeFlex > 0 ? freeFlex : 1,
+                                  child: Container(
+                                    color: bankCash == null
+                                        ? colors.tonalPill
+                                        : colors.mintAccent,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ),
+                        const SizedBox(height: 14),
+                        _allocRow(
+                          dotColor: colors.lavenderAccent,
+                          label: 'Bills And EMIs',
+                          trailing: AmountText(bills),
+                        ),
+                        const SizedBox(height: 8),
+                        Row(
+                          children: [
+                            Icon(
+                              Icons.circle_outlined,
+                              size: 12,
+                              color: colors.textMuted,
+                            ),
+                            const SizedBox(width: 10),
+                            Expanded(
+                              child: Text(
+                                'Savings To Protect',
+                                style: TextStyle(color: colors.textMuted),
+                              ),
+                            ),
+                            if (savings == 0)
+                              InkWell(
+                                onTap: () => context.push('/set-pace'),
+                                child: Text(
+                                  'Add',
+                                  style: TextStyle(
+                                    color: colors.pinkAccent,
+                                    fontWeight: FontWeight.w700,
+                                  ),
+                                ),
+                              )
+                            else
+                              AmountText(savings),
+                          ],
+                        ),
+                        const SizedBox(height: 8),
+                        _allocRow(
+                          dotColor: colors.mintAccent,
+                          label: 'Free To Spend',
+                          trailing: AmountText(
+                            freeToSpend,
+                            debtHighlight: comm.isShortfall,
+                          ),
+                        ),
+                        const Divider(height: 24),
+                        Row(
+                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                          children: [
+                            Text(
+                              bankCash != null
+                                  ? "That's ${MoneyFormat.formatPaise(dailyPace, masked: masked)} A Day"
+                                  : 'Bank Balance Needed For Daily Pace',
+                              style: const TextStyle(
+                                fontWeight: FontWeight.w700,
+                              ),
+                            ),
+                            InkWell(
+                              onTap: () => context.push('/set-pace'),
+                              child: Text(
+                                'Edit Plan',
+                                style: TextStyle(
+                                  color: colors.pinkAccent,
+                                  fontWeight: FontWeight.w700,
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ],
                     ),
                   ),
-                  TextButton(
-                    onPressed: () => _addReminderDialog(context, ref),
-                    child: const Text('Add Reminder'),
+                ),
+                const SizedBox(height: 18),
+                // Coming Up (Page 6)
+                Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  children: [
+                    Text(
+                      'Coming Up',
+                      style: TextStyle(
+                        color: colors.textMuted,
+                        fontSize: 12,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                    TextButton(
+                      onPressed: () => _addReminderDialog(context, ref),
+                      child: Text(
+                        '+ Add Reminder',
+                        style: TextStyle(
+                          color: colors.pinkAccent,
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+                if (upcoming.isEmpty)
+                  Card(
+                    child: ListTile(
+                      title: const Text('No Upcoming Bills Or Reminders'),
+                      subtitle: Text(
+                        'Reminders Never Mark A Payment As Posted Without Matching Evidence.',
+                        style: TextStyle(color: colors.textMuted),
+                      ),
+                    ),
+                  )
+                else
+                  ...upcoming.take(3).map((item) {
+                    final due = WorkbenchTime.toLocal(item.dueAt, loc);
+                    return Card(
+                      margin: const EdgeInsets.only(bottom: 8),
+                      child: ListTile(
+                        leading: Container(
+                          width: 44,
+                          height: 44,
+                          decoration: BoxDecoration(
+                            color: colors.tonalPill,
+                            borderRadius: BorderRadius.circular(12),
+                          ),
+                          child: Column(
+                            mainAxisAlignment: MainAxisAlignment.center,
+                            children: [
+                              Text(
+                                shortMonths[due.month - 1].toUpperCase(),
+                                style: TextStyle(
+                                  fontSize: 9,
+                                  color: colors.textMuted,
+                                  fontWeight: FontWeight.w700,
+                                ),
+                              ),
+                              Text(
+                                '${due.day}',
+                                style: const TextStyle(
+                                  fontSize: 15,
+                                  fontWeight: FontWeight.w800,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                        title: Text(
+                          '${item.title} · ${MoneyFormat.formatPaise(item.amountPaise, masked: masked)}',
+                          style: const TextStyle(fontWeight: FontWeight.w700),
+                        ),
+                        subtitle: Text(
+                          item.isIncluded
+                              ? '✓ Set Aside · Due ${due.day} ${shortMonths[due.month - 1]}'
+                              : 'Reminder Only',
+                          style: TextStyle(
+                            color: item.isIncluded
+                                ? colors.mintAccent
+                                : colors.textMuted,
+                          ),
+                        ),
+                        onTap: () => context.push('/deductions'),
+                      ),
+                    );
+                  }),
+                const SizedBox(height: 18),
+                // Monthly Limits Stepper Card (Page 6)
+                Card(
+                  child: Padding(
+                    padding: const EdgeInsets.all(18),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        Text(
+                          'Monthly Limits',
+                          style: TextStyle(
+                            color: colors.textMuted,
+                            fontSize: 12,
+                            fontWeight: FontWeight.w700,
+                          ),
+                        ),
+                        const SizedBox(height: 4),
+                        Text(
+                          'Start With One',
+                          style: Theme.of(context)
+                              .textTheme
+                              .titleLarge
+                              ?.copyWith(fontWeight: FontWeight.w700),
+                        ),
+                        const SizedBox(height: 4),
+                        Text(
+                          'Pick The Category You Most Want To Watch. Add More Later.',
+                          style: TextStyle(color: colors.textMuted, fontSize: 13),
+                        ),
+                        const SizedBox(height: 16),
+                        Row(
+                          children: [
+                            CircleAvatar(
+                              backgroundColor: colors.tonalPill,
+                              child: Text(
+                                _selectedLimitCategory[0].toUpperCase(),
+                                style: const TextStyle(
+                                  fontWeight: FontWeight.w700,
+                                ),
+                              ),
+                            ),
+                            const SizedBox(width: 12),
+                            Expanded(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  DropdownButton<String>(
+                                    value: _selectedLimitCategory,
+                                    isDense: true,
+                                    underline: const SizedBox.shrink(),
+                                    items: catList
+                                        .map(
+                                          (c) => DropdownMenuItem(
+                                            value: c,
+                                            child: Text(
+                                              c,
+                                              style: const TextStyle(
+                                                fontWeight: FontWeight.w700,
+                                              ),
+                                            ),
+                                          ),
+                                        )
+                                        .toList(),
+                                    onChanged: (v) {
+                                      if (v != null) {
+                                        setState(() {
+                                          _selectedLimitCategory = v;
+                                          _stepperPaise = budgets[v] ?? 200000;
+                                        });
+                                      }
+                                    },
+                                  ),
+                                  Text(
+                                    '${MoneyFormat.formatPaise(spentInSelected, masked: masked)} So Far This Month',
+                                    style: TextStyle(
+                                      color: colors.textMuted,
+                                      fontSize: 12.5,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                            IconButton(
+                              tooltip: 'Decrease Limit',
+                              style: IconButton.styleFrom(
+                                backgroundColor: colors.tonalPill,
+                              ),
+                              icon: const Icon(Icons.remove),
+                              onPressed: () {
+                                setState(() {
+                                  _stepperPaise = (_stepperPaise - 50000)
+                                      .clamp(50000, 10000000);
+                                });
+                              },
+                            ),
+                            Padding(
+                              padding:
+                                  const EdgeInsets.symmetric(horizontal: 10),
+                              child: Text(
+                                MoneyFormat.formatPaise(
+                                  _stepperPaise,
+                                  masked: masked,
+                                ),
+                                style: const TextStyle(
+                                  fontWeight: FontWeight.w700,
+                                ),
+                              ),
+                            ),
+                            IconButton(
+                              tooltip: 'Increase Limit',
+                              style: IconButton.styleFrom(
+                                backgroundColor: colors.tonalPill,
+                              ),
+                              icon: const Icon(Icons.add),
+                              onPressed: () {
+                                setState(() {
+                                  _stepperPaise = (_stepperPaise + 50000)
+                                      .clamp(50000, 10000000);
+                                });
+                              },
+                            ),
+                          ],
+                        ),
+                        const SizedBox(height: 16),
+                        FilledButton(
+                          style: FilledButton.styleFrom(
+                            backgroundColor: colors.pinkAccent,
+                            foregroundColor: colors.onPinkAccent,
+                            minimumSize: const Size.fromHeight(48),
+                            shape: RoundedRectangleBorder(
+                              borderRadius: BorderRadius.circular(24),
+                            ),
+                          ),
+                          onPressed: () async {
+                            await ref
+                                .read(preferencesProvider.notifier)
+                                .setCategoryBudget(
+                                  _selectedLimitCategory,
+                                  _stepperPaise,
+                                );
+                            if (context.mounted) {
+                              WorkbenchFeedback.show(
+                                context,
+                                '$_selectedLimitCategory Limit Set',
+                              );
+                            }
+                          },
+                          child: Text(
+                            'Set $_selectedLimitCategory Limit',
+                            style: const TextStyle(fontWeight: FontWeight.w700),
+                          ),
+                        ),
+                      ],
+                    ),
                   ),
+                ),
+                if (budgets.isNotEmpty) ...[
+                  const SizedBox(height: 14),
+                  ...budgets.entries.map((e) {
+                    final spent = snapshot.categoryBreakdown[e.key] ?? 0;
+                    final ratio =
+                        e.value > 0 ? (spent / e.value).clamp(0.0, 1.0) : 0.0;
+                    return Card(
+                      margin: const EdgeInsets.only(bottom: 8),
+                      child: Padding(
+                        padding: const EdgeInsets.all(14),
+                        child: Column(
+                          children: [
+                            Row(
+                              children: [
+                                Expanded(child: Text(e.key)),
+                                AmountText(spent),
+                                const Text(' / '),
+                                AmountText(e.value),
+                              ],
+                            ),
+                            const SizedBox(height: 6),
+                            LinearProgressIndicator(
+                              value: masked ? 0 : ratio,
+                              color: colors.pinkAccent,
+                              backgroundColor: colors.tonalPill,
+                            ),
+                          ],
+                        ),
+                      ),
+                    );
+                  }),
                 ],
-              ),
-              Card(
-                child: ListTile(
-                  leading: const Icon(Icons.notifications_active_outlined),
-                  title: Text(
-                    '${comm.unmatchedCommitments.length} Active Bills · ${comm.overdueCommitments.length} Overdue',
+                const SizedBox(height: 12),
+                SummaryMetricCard(
+                  title: 'Weekly Allowance (Resets Monday)',
+                  subtitle: 'No Carryover Across Weeks',
+                  child: AmountText(
+                    weekly.remainingPaise,
+                    debtHighlight: weekly.remainingPaise < 0,
+                    style: Theme.of(context).textTheme.titleLarge,
                   ),
-                  subtitle: const Text(
-                    'Reminders Never Mark A Payment As Posted Without Matching Evidence.',
-                  ),
-                  trailing: const Icon(Icons.chevron_right),
-                  onTap: () => context.push('/deductions'),
                 ),
-              ),
-            ],
-          );
-        },
-        loading: () => const Center(child: CircularProgressIndicator()),
-        error: (_, _) => Center(
-          child: FilledButton(
-            onPressed: () => ref.read(ledgerSnapshotProvider.notifier).refresh(),
-            child: const Text('Retry'),
+              ],
+            );
+          },
+          loading: () => const Center(child: CircularProgressIndicator()),
+          error: (_, _) => Center(
+            child: FilledButton(
+              onPressed: () =>
+                  ref.read(ledgerSnapshotProvider.notifier).refresh(),
+              child: const Text('Retry'),
+            ),
           ),
         ),
       ),
     );
   }
 
-  Future<void> _pickPayday(
-    BuildContext context,
-    WidgetRef ref,
-    DateTime initial,
-  ) async {
-    final picked = await showDatePicker(
-      context: context,
-      initialDate: initial,
-      firstDate: DateTime(initial.year - 1),
-      lastDate: DateTime(initial.year + 2),
-      helpText: 'Select Next Payday',
+  Widget _allocRow({
+    required Color dotColor,
+    required String label,
+    required Widget trailing,
+  }) {
+    return Row(
+      children: [
+        Icon(Icons.circle, size: 10, color: dotColor),
+        const SizedBox(width: 12),
+        Expanded(child: Text(label)),
+        trailing,
+      ],
     );
-    if (picked == null || !context.mounted) return;
-    await ref.read(preferencesProvider.notifier).setPaydayDate(picked);
-    if (context.mounted) {
-      WorkbenchFeedback.show(context, 'Next Payday Updated');
-    }
-  }
-
-  Future<void> _setCategoryBudgetDialog(
-    BuildContext context,
-    WidgetRef ref,
-  ) async {
-    var category = 'Food & Dining';
-    final amountCtrl = TextEditingController();
-    const categories = [
-      'Food & Dining',
-      'Groceries',
-      'Transport',
-      'Bills & Utilities',
-      'Shopping',
-      'Health',
-      'Entertainment',
-      'General Spend',
-    ];
-
-    final ok = await showDialog<bool>(
-      context: context,
-      builder: (ctx) => StatefulBuilder(
-        builder: (ctx, setState) => AlertDialog(
-          title: const Text('Set Category Budget'),
-          content: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              DropdownButtonFormField<String>(
-                initialValue: category,
-                decoration: const InputDecoration(
-                  labelText: 'Category',
-                  border: OutlineInputBorder(),
-                ),
-                items: categories
-                    .map((c) => DropdownMenuItem(value: c, child: Text(c)))
-                    .toList(),
-                onChanged: (v) => setState(() => category = v ?? category),
-              ),
-              const SizedBox(height: 12),
-              TextField(
-                controller: amountCtrl,
-                keyboardType:
-                    const TextInputType.numberWithOptions(decimal: true),
-                decoration: const InputDecoration(
-                  labelText: 'Monthly Target (₹, 0 Removes)',
-                  border: OutlineInputBorder(),
-                ),
-              ),
-            ],
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(ctx, false),
-              child: const Text('Cancel'),
-            ),
-            FilledButton(
-              onPressed: () => Navigator.pop(ctx, true),
-              child: const Text('Save Budget'),
-            ),
-          ],
-        ),
-      ),
-    );
-    if (ok != true || !context.mounted) return;
-    final paise = MoneyFormat.parseRupeesToPaise(amountCtrl.text) ?? 0;
-    await ref
-        .read(preferencesProvider.notifier)
-        .setCategoryBudget(category, paise);
-    if (context.mounted) {
-      WorkbenchFeedback.show(context, 'Category Budget Updated');
-    }
   }
 
   Future<void> _addReminderDialog(BuildContext context, WidgetRef ref) async {
@@ -455,50 +630,6 @@ class PlanScreen extends ConsumerWidget {
         context,
         'Reminder Added (Does Not Mark Payment Posted)',
       );
-    }
-  }
-
-  Future<void> _editLimitDialog(
-    BuildContext context,
-    WidgetRef ref, {
-    required String title,
-    required int currentPaise,
-    required Future<void> Function(int) onSave,
-  }) async {
-    final ctrl = TextEditingController(text: (currentPaise ~/ 100).toString());
-    final confirmed = await showDialog<bool>(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        title: Text(title),
-        content: TextField(
-          controller: ctrl,
-          keyboardType: const TextInputType.numberWithOptions(decimal: true),
-          decoration: const InputDecoration(
-            labelText: 'Limit Amount (₹)',
-            border: OutlineInputBorder(),
-          ),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(ctx, false),
-            child: const Text('Cancel'),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.pop(ctx, true),
-            child: const Text('Save Limit'),
-          ),
-        ],
-      ),
-    );
-    if (confirmed != true || !context.mounted) return;
-    final paise = MoneyFormat.parseRupeesToPaise(ctrl.text);
-    if (paise == null || paise < 0) {
-      WorkbenchFeedback.show(context, 'Enter A Valid Limit Amount', isError: true);
-      return;
-    }
-    await onSave(paise);
-    if (context.mounted) {
-      WorkbenchFeedback.show(context, '$title Updated');
     }
   }
 }

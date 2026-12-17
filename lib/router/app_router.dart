@@ -2,12 +2,15 @@ import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
 
 import '../features/accounts/accounts_screen.dart';
+import '../features/accounts/balance_history_screen.dart';
 import '../features/accounts/credit_card_detail_screen.dart';
 import '../features/activity/activity_screen.dart';
 import '../features/insights/insights_screen.dart';
+import '../features/insights/label_spending_screen.dart';
 import '../features/mindful/mindful_screen.dart';
 import '../features/plan/deductions_screen.dart';
 import '../features/plan/plan_screen.dart';
+import '../features/plan/set_pace_screen.dart';
 import '../features/settings/settings_screen.dart';
 import '../features/today/today_screen.dart';
 import '../features/trips/trips_screen.dart';
@@ -77,6 +80,13 @@ GoRouter createAppRouter() {
         builder: (context, state) => const AccountsScreen(),
         routes: [
           GoRoute(
+            path: 'balance-history',
+            parentNavigatorKey: rootNavigatorKey,
+            builder: (context, state) => BalanceHistoryScreen(
+              initialAccountId: state.uri.queryParameters['accountId'],
+            ),
+          ),
+          GoRoute(
             path: 'card/:cardId',
             parentNavigatorKey: rootNavigatorKey,
             builder: (context, state) => CreditCardDetailScreen(
@@ -104,6 +114,16 @@ GoRouter createAppRouter() {
         path: '/settings',
         parentNavigatorKey: rootNavigatorKey,
         builder: (context, state) => const SettingsScreen(),
+      ),
+      GoRoute(
+        path: '/label-spending',
+        parentNavigatorKey: rootNavigatorKey,
+        builder: (context, state) => const LabelSpendingScreen(),
+      ),
+      GoRoute(
+        path: '/set-pace',
+        parentNavigatorKey: rootNavigatorKey,
+        builder: (context, state) => const SetYourPaceScreen(),
       ),
     ],
   );

@@ -9,7 +9,9 @@ import 'package:flutter_test/flutter_test.dart';
 
 import 'package:wise_spend/core/flavor.dart';
 import 'package:wise_spend/data/database/workbench_database.dart';
+import 'package:wise_spend/data/repositories/workbench_store.dart';
 import 'package:wise_spend/data/security/security_service.dart';
+import 'package:wise_spend/domain/models/financial_models.dart';
 import 'package:wise_spend/main.dart';
 import 'package:wise_spend/providers/workbench_providers.dart';
 
@@ -111,7 +113,8 @@ void main() {
     // Verify sample data UI is gone and SMS permission was requested automatically.
     expect(find.text('Load Sample Data'), findsNothing);
     expect(calls, containsAllInOrder(['checkSmsPermission', 'requestSmsPermission', 'queryInbox']));
-    expect(find.text('₹18,800'), findsNWidgets(2));
+    expect(find.text('₹18,800'), findsOneWidget);
+    expect(find.textContaining('₹18,800 In '), findsOneWidget);
     expect(find.text('−₹1,200'), findsOneWidget);
 
     // Dismiss SnackBar before interacting with bottom sheet.
@@ -192,5 +195,96 @@ void main() {
     expect(find.text('Grant SMS Permission'), findsOneWidget);
     expect(find.text('Add Manual Entry'), findsOneWidget);
     expect(find.text('Load Sample Data'), findsNothing);
+  });
+
+  testWidgets('TRANSFER-UI-01: Today and Activity render transfer suggestion cards without firstOrNull error',
+      (tester) async {
+    tester.view.physicalSize = const Size(1080, 2200);
+    tester.view.devicePixelRatio = 2.0;
+
+    addTearDown(() {
+      tester.view.resetPhysicalSize();
+      tester.view.resetDevicePixelRatio();
+    });
+
+    final db = WorkbenchDatabase(NativeDatabase.memory());
+    addTearDown(db.close);
+    final fixedClock = Clock.fixed(DateTime.utc(2026, 12, 16, 10, 0));
+    final store = WorkbenchStore(db: db, activeClock: fixedClock);
+
+    await store.addOrUpdateAccount(
+      const AccountRecord(
+        id: 'acct_hdfc_4821',
+        name: 'HDFC 4821',
+        institution: 'HDFC',
+        last4: '4821',
+        kind: AccountKind.bank,
+      ),
+    );
+    await store.addOrUpdateAccount(
+      const AccountRecord(
+        id: 'acct_icici_1234',
+        name: 'ICICI 1234',
+        institution: 'ICICI',
+        last4: '1234',
+        kind: AccountKind.bank,
+      ),
+    );
+    await store.addManualTransaction(
+      FinancialTransaction(
+        id: 'txn_xfer_debit',
+        fingerprint: 'fp_xfer_debit',
+        accountId: 'acct_hdfc_4821',
+        flow: FlowType.spend,
+        amountPaise: 500000,
+        isDebit: true,
+        paymentMethod: PaymentMethod.netBanking,
+        category: 'General Spend',
+        payee: 'Self Transfer Out',
+        effectiveAt: DateTime.utc(2026, 12, 16, 8, 0),
+      ),
+    );
+    await store.addManualTransaction(
+      FinancialTransaction(
+        id: 'txn_xfer_credit',
+        fingerprint: 'fp_xfer_credit',
+        accountId: 'acct_icici_1234',
+        flow: FlowType.income,
+        amountPaise: 500000,
+        isDebit: false,
+        paymentMethod: PaymentMethod.netBanking,
+        category: 'Income',
+        payee: 'Self Transfer In',
+        effectiveAt: DateTime.utc(2026, 12, 16, 8, 5),
+      ),
+    );
+
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          databaseProvider.overrideWithValue(db),
+          useBackgroundIsolateProvider.overrideWithValue(false),
+          clockProvider.overrideWithValue(fixedClock),
+          flavorCapabilitiesProvider.overrideWith(
+            (ref) async => const FlavorCapabilities(
+              flavor: AppFlavor.manual,
+              isIos: false,
+            ),
+          ),
+          securityServiceProvider.overrideWithValue(
+            SecurityService(store: _InMemorySecureStore()),
+          ),
+        ],
+        child: const SmsWorkbenchApp(),
+      ),
+    );
+
+    await _pumpUntilFound(tester, find.text('Needs You · 1'));
+    expect(find.textContaining('Sent To Self Transfer Out'), findsOneWidget);
+
+    await tester.tap(find.text('Activity'));
+    await _pumpUntilFound(tester, find.text('Looks Like A Transfer'));
+    expect(find.text('Looks Like A Transfer'), findsOneWidget);
+    expect(find.text('Self Transfer Out'), findsWidgets);
   });
 }

@@ -135,7 +135,7 @@ class SettingsScreen extends ConsumerWidget {
           SwitchListTile(
             title: const Text('Hide Amounts Across Screens'),
             subtitle: const Text(
-              'Masks Figures In App Views, Semantics, And Widget Payloads',
+              'Masks Balances And Card Details Across App Screens',
             ),
             value: prefs?.amountsHidden ?? false,
             onChanged: (val) async {
@@ -145,7 +145,27 @@ class SettingsScreen extends ConsumerWidget {
               if (context.mounted) {
                 WorkbenchFeedback.show(
                   context,
-                  val ? 'Amounts Hidden' : 'Amounts Visible',
+                  val ? 'Balances Hidden' : 'Balances Visible',
+                );
+              }
+            },
+          ),
+          SwitchListTile(
+            title: const Text('Hide Amounts In Widgets'),
+            subtitle: const Text(
+              'Masks Balances, Card Spend, And Outstanding On Home Widgets',
+            ),
+            value: prefs?.widgetAmountsHidden ?? false,
+            onChanged: (val) async {
+              await ref
+                  .read(preferencesProvider.notifier)
+                  .toggleWidgetAmountsHidden(val);
+              if (context.mounted) {
+                WorkbenchFeedback.show(
+                  context,
+                  val
+                      ? 'Home Widget Amounts Hidden'
+                      : 'Home Widget Amounts Visible',
                 );
               }
             },

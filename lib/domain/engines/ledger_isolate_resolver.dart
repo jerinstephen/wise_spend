@@ -1,11 +1,14 @@
+import 'dart:async';
 import 'dart:isolate';
 import '../../core/time_utils.dart';
 import '../engines/bank_balances.dart';
 import '../engines/card_accounts.dart';
 import '../engines/card_billing_summary.dart';
+import '../engines/category_batch_planner.dart';
 import '../engines/commitment_engine.dart';
 import '../engines/spending_ledger.dart';
 import '../models/financial_models.dart';
+import '../parsers/sms_transaction_parser.dart';
 
 class LedgerResolutionRequest {
   const LedgerResolutionRequest({
@@ -22,6 +25,8 @@ class LedgerResolutionRequest {
     required this.insightsYear,
     required this.insightsMonth,
     required this.revision,
+    this.savingsToProtectPaise = 0,
+    this.nextPaydayUtc,
   });
 
   final List<AccountRecord> accounts;
@@ -37,6 +42,8 @@ class LedgerResolutionRequest {
   final int insightsYear;
   final int insightsMonth;
   final int revision;
+  final int savingsToProtectPaise;
+  final DateTime? nextPaydayUtc;
 }
 
 class TransferSuggestion {
@@ -63,8 +70,18 @@ class LedgerResolutionSnapshot {
     required this.bankBalanceResult,
     required this.cardSnapshots,
     required this.cardDetails,
+    this.hiddenCards = const [],
     required this.commitmentEvaluation,
     required this.weeklyAllowance,
+    this.unlabelledGroups = const [],
+    this.monthlyLabelProgress = const MonthlyLabelProgress(
+      totalSpendPaise: 0,
+      labelledPaise: 0,
+      unlabelledPaise: 0,
+      labelledPercent: 100,
+      unlabelledPercent: 0,
+    ),
+    this.dailyPaceSummary,
   });
 
   final int revision;
@@ -77,27 +94,237 @@ class LedgerResolutionSnapshot {
   final BankBalanceResult bankBalanceResult;
   final List<CardAccountSnapshot> cardSnapshots;
   final List<CardBillingDetail> cardDetails;
+  final List<AccountRecord> hiddenCards;
   final CommitmentEvaluation commitmentEvaluation;
   final WeeklyAllowanceStatus weeklyAllowance;
+  final List<UnlabelledPayeeGroup> unlabelledGroups;
+  final MonthlyLabelProgress monthlyLabelProgress;
+  final DailyPaceSummary? dailyPaceSummary;
 }
 
-/// Executes deduplication, payee rules, transfer suggestions, and all pure Dart
-/// domain engines inside a worker [Isolate] to keep the UI isolate free at 60/120 fps.
+class SmsBatchParseRequest {
+  const SmsBatchParseRequest({
+    required this.rawMessages,
+    required this.accounts,
+  });
+
+  final List<Map<String, dynamic>> rawMessages;
+  final List<AccountRecord> accounts;
+}
+
+/// Executes deduplication (fingerprint + UTR/RRN), 48-hour card repayment linking,
+/// payee rules, transfer suggestions, and all pure Dart domain engines using a single
+/// persistent background worker [Isolate] (with an inline fast path for small batches).
 class LedgerIsolateResolver {
   const LedgerIsolateResolver._();
 
+  static const int _isolateThreshold = 250;
+
+  static Isolate? _workerIsolate;
+  static SendPort? _workerSendPort;
+  static ReceivePort? _responsePort;
+  static ReceivePort? _exitPort;
+  static ReceivePort? _errorPort;
+  static Future<SendPort>? _spawningWorker;
+  static int _nextTaskId = 0;
+  static final Map<int, Completer<Object?>> _pendingTasks = {};
+
   static Future<LedgerResolutionSnapshot> resolveInBackground(
     LedgerResolutionRequest request,
+  ) async {
+    if (request.transactions.length <= _isolateThreshold &&
+        request.observations.length <= _isolateThreshold) {
+      return resolveSync(request);
+    }
+    try {
+      final result = await _dispatchToWorker(request);
+      return result as LedgerResolutionSnapshot;
+    } catch (_) {
+      return resolveSync(request);
+    }
+  }
+
+  static Future<List<ParsedSmsResult>> parseSmsBatchInBackground(
+    List<Map<String, dynamic>> rawMessages,
+    List<AccountRecord> accounts,
+  ) async {
+    if (rawMessages.length <= _isolateThreshold) {
+      return parseSmsBatchSync(rawMessages, accounts);
+    }
+    try {
+      final result = await _dispatchToWorker(
+        SmsBatchParseRequest(rawMessages: rawMessages, accounts: accounts),
+      );
+      return result as List<ParsedSmsResult>;
+    } catch (_) {
+      return parseSmsBatchSync(rawMessages, accounts);
+    }
+  }
+
+  static List<ParsedSmsResult> parseSmsBatchSync(
+    List<Map<String, dynamic>> rawMessages,
+    List<AccountRecord> accounts,
   ) {
-    return Isolate.run(() => resolveSync(request));
+    return rawMessages.asMap().entries.map((entry) {
+      final msg = entry.value;
+      final millis = (msg['date'] as num?)?.toInt() ?? 0;
+      return SmsTransactionParser.parseSms(
+        id: 'inbox_${entry.key}_$millis',
+        sender: (msg['address'] ?? 'BANK').toString(),
+        body: (msg['body'] ?? '').toString(),
+        receivedAt: DateTime.fromMillisecondsSinceEpoch(millis, isUtc: true),
+        knownAccounts: accounts,
+      );
+    }).toList(growable: false);
+  }
+
+  static Future<Object?> _dispatchToWorker(Object payload) async {
+    final sendPort = await _ensureWorker();
+    final responsePort = _responsePort;
+    if (responsePort == null) {
+      throw StateError('Worker response port unavailable');
+    }
+    final taskId = _nextTaskId++;
+    final completer = Completer<Object?>();
+    _pendingTasks[taskId] = completer;
+    sendPort.send(<Object?>[taskId, responsePort.sendPort, payload]);
+    return completer.future;
+  }
+
+  static Future<SendPort> _ensureWorker() {
+    final existing = _workerSendPort;
+    if (existing != null) return Future.value(existing);
+    return _spawningWorker ??= _spawnWorker();
+  }
+
+  static Future<SendPort> _spawnWorker() async {
+    final initPort = ReceivePort();
+    final responsePort = ReceivePort();
+    final exitPort = ReceivePort();
+    final errorPort = ReceivePort();
+    final initCompleter = Completer<SendPort>();
+
+    late final StreamSubscription<dynamic> initSub;
+    initSub = initPort.listen((msg) {
+      if (msg is SendPort && !initCompleter.isCompleted) {
+        _workerSendPort = msg;
+        initCompleter.complete(msg);
+        initSub.cancel();
+        initPort.close();
+      }
+    });
+
+    responsePort.listen((msg) {
+      if (msg is List<Object?> && msg.length == 3) {
+        final id = msg[0] as int;
+        final ok = msg[1] as bool;
+        final payload = msg[2];
+        final completer = _pendingTasks.remove(id);
+        if (completer != null && !completer.isCompleted) {
+          if (ok) {
+            completer.complete(payload);
+          } else {
+            completer.completeError(
+              StateError(payload?.toString() ?? 'Worker Isolate Error'),
+            );
+          }
+        }
+      }
+    });
+
+    exitPort.listen((_) => _resetWorker('Worker isolate exited'));
+    errorPort.listen((err) => _resetWorker('Worker isolate error: $err'));
+
+    try {
+      final isolate = await Isolate.spawn<SendPort>(
+        _workerEntryPoint,
+        initPort.sendPort,
+        onExit: exitPort.sendPort,
+        onError: errorPort.sendPort,
+        debugName: 'SmsWorkbenchWorker',
+      );
+      _workerIsolate = isolate;
+      _responsePort = responsePort;
+      _exitPort = exitPort;
+      _errorPort = errorPort;
+      return await initCompleter.future;
+    } catch (e, st) {
+      await initSub.cancel();
+      initPort.close();
+      responsePort.close();
+      exitPort.close();
+      errorPort.close();
+      _spawningWorker = null;
+      if (!initCompleter.isCompleted) {
+        initCompleter.completeError(e, st);
+      }
+      rethrow;
+    }
+  }
+
+  static void _resetWorker(String reason) {
+    _workerSendPort = null;
+    _spawningWorker = null;
+    _workerIsolate = null;
+    _responsePort?.close();
+    _responsePort = null;
+    _exitPort?.close();
+    _exitPort = null;
+    _errorPort?.close();
+    _errorPort = null;
+    final pending = List<Completer<Object?>>.from(_pendingTasks.values);
+    _pendingTasks.clear();
+    for (final c in pending) {
+      if (!c.isCompleted) {
+        c.completeError(StateError(reason));
+      }
+    }
+  }
+
+  static void disposeWorker() {
+    _workerIsolate?.kill(priority: Isolate.immediate);
+    _resetWorker('Worker isolate disposed');
+  }
+
+  @pragma('vm:entry-point')
+  static void _workerEntryPoint(SendPort initReplyPort) {
+    WorkbenchTime.ensureInitialized();
+    final commandPort = ReceivePort();
+    initReplyPort.send(commandPort.sendPort);
+
+    commandPort.listen((message) {
+      if (message is! List<Object?> || message.length != 3) return;
+      final taskId = message[0] as int;
+      final replyPort = message[1] as SendPort;
+      final payload = message[2];
+      try {
+        if (payload is LedgerResolutionRequest) {
+          final result = resolveSync(payload);
+          replyPort.send(<Object?>[taskId, true, result]);
+        } else if (payload is SmsBatchParseRequest) {
+          final result =
+              parseSmsBatchSync(payload.rawMessages, payload.accounts);
+          replyPort.send(<Object?>[taskId, true, result]);
+        } else {
+          replyPort.send(<Object?>[
+            taskId,
+            false,
+            'Unsupported worker payload: ${payload.runtimeType}',
+          ]);
+        }
+      } catch (e) {
+        replyPort.send(<Object?>[taskId, false, e.toString()]);
+      }
+    });
   }
 
   static LedgerResolutionSnapshot resolveSync(LedgerResolutionRequest request) {
     final location = WorkbenchTime.resolveLocation(request.timeZoneName);
     final asOf = WorkbenchTime.toLocal(request.asOfUtc, location);
 
-    // 1. Deduplicate by fingerprint & apply payee rules (respecting explicit user choice).
+    // 1. Deduplicate by fingerprint & reference/UTR/RRN + amount, then apply payee rules.
     final seenFingerprints = <String, String>{};
+    final seenRefs = <String, String>{};
     final resolved = <FinancialTransaction>[];
 
     final sortedRaw = [...request.transactions]
@@ -105,11 +332,20 @@ class LedgerIsolateResolver {
 
     for (final raw in sortedRaw) {
       var txn = raw;
-      final primaryId = seenFingerprints[txn.fingerprint];
-      if (primaryId != null && primaryId != txn.id && !txn.isDuplicate) {
-        txn = txn.copyWith(isDuplicate: true, duplicateOfId: primaryId);
+      final primaryIdByFp = seenFingerprints[txn.fingerprint];
+      final refKey = txn.referenceNumber != null && txn.referenceNumber!.isNotEmpty
+          ? '${txn.accountId}|${txn.referenceNumber}|${txn.amountPaise}|${txn.isDebit}'
+          : null;
+      final primaryIdByRef = refKey != null ? seenRefs[refKey] : null;
+      final duplicateOf = primaryIdByFp ?? primaryIdByRef;
+
+      if (duplicateOf != null && duplicateOf != txn.id && !txn.isDuplicate) {
+        txn = txn.copyWith(isDuplicate: true, duplicateOfId: duplicateOf);
       } else if (!txn.isDuplicate) {
         seenFingerprints.putIfAbsent(txn.fingerprint, () => txn.id);
+        if (refKey != null) {
+          seenRefs.putIfAbsent(refKey, () => txn.id);
+        }
       }
 
       if (!txn.hasExplicitUserChoice) {
@@ -125,10 +361,15 @@ class LedgerIsolateResolver {
       resolved.add(txn);
     }
 
-    // 2. Detect prepared transfer suggestions (matching debit/credit across accounts within 48h).
+    // 2. Link card repayments against same-amount bank debits within a 48h window
+    // so bank balance never double-counts a linked card repayment.
+    final accountById = {for (final a in request.accounts) a.id: a};
+    _linkCardRepayments48h(resolved, accountById);
+
+    // 3. Detect prepared transfer suggestions (matching debit/credit across accounts within 48h).
     final suggestions = _detectTransferSuggestions(resolved);
 
-    // 3. Run pure Dart financial engines.
+    // 4. Run pure Dart financial engines.
     final monthStart =
         WorkbenchTime.startOfMonth(location, asOf.year, asOf.month);
     final monthEnd =
@@ -162,6 +403,7 @@ class LedgerIsolateResolver {
       accounts: request.accounts,
       observations: request.observations,
       transactions: resolved,
+      location: location,
     );
 
     final cardSnapshots = CardAccounts.evaluateCards(
@@ -170,8 +412,29 @@ class LedgerIsolateResolver {
       asOf: asOf,
     );
 
-    final cardDetails = request.accounts
+    final visibleCards = request.accounts
         .where((a) => a.kind == AccountKind.creditCard && a.isIncluded)
+        .toList()
+      ..sort((a, b) {
+        final instCmp = a.institution
+            .toLowerCase()
+            .compareTo(b.institution.toLowerCase());
+        if (instCmp != 0) return instCmp;
+        return a.last4.compareTo(b.last4);
+      });
+
+    final hiddenCards = request.accounts
+        .where((a) => a.kind == AccountKind.creditCard && !a.isIncluded)
+        .toList()
+      ..sort((a, b) {
+        final instCmp = a.institution
+            .toLowerCase()
+            .compareTo(b.institution.toLowerCase());
+        if (instCmp != 0) return instCmp;
+        return a.last4.compareTo(b.last4);
+      });
+
+    final cardDetails = visibleCards
         .map(
           (card) => CardBillingSummary.summarize(
             card: card,
@@ -188,6 +451,7 @@ class LedgerIsolateResolver {
       commitments: request.commitments,
       transactions: resolved,
       asOf: asOf,
+      cardDetails: cardDetails,
     );
 
     final weeklyAllowance = CommitmentEngine.weeklyAllowance(
@@ -195,6 +459,28 @@ class LedgerIsolateResolver {
       transactions: resolved,
       asOf: asOf,
       chosenCategories: request.weeklyCategories,
+    );
+
+    final unlabelledGroups = CategoryBatchPlanner.buildUnlabelledGroups(
+      transactions: resolved,
+      payeeRules: request.payeeRules,
+    );
+
+    final monthlyLabelProgress = CategoryBatchPlanner.monthlyLabelProgress(
+      transactions: resolved,
+      location: location,
+      monthStart: monthStart,
+      monthEnd: monthEnd,
+    );
+
+    final dailyPaceSummary = CategoryBatchPlanner.computeDailyPace(
+      transactions: resolved,
+      now: asOf,
+      bankCashPaise: bankBalanceResult.combinedBalancePaise,
+      billsAndEmisPaise: commitmentEvaluation.remainingObligationsPaise,
+      savingsToProtectPaise: request.savingsToProtectPaise,
+      configuredPaydayUtc: request.nextPaydayUtc,
+      fallbackWeeklyLimitPaise: request.weeklyLimitPaise,
     );
 
     return LedgerResolutionSnapshot(
@@ -208,9 +494,56 @@ class LedgerIsolateResolver {
       bankBalanceResult: bankBalanceResult,
       cardSnapshots: cardSnapshots,
       cardDetails: cardDetails,
+      hiddenCards: hiddenCards,
       commitmentEvaluation: commitmentEvaluation,
       weeklyAllowance: weeklyAllowance,
+      unlabelledGroups: unlabelledGroups,
+      monthlyLabelProgress: monthlyLabelProgress,
+      dailyPaceSummary: dailyPaceSummary,
     );
+  }
+
+  static void _linkCardRepayments48h(
+    List<FinancialTransaction> txns,
+    Map<String, AccountRecord> accountById,
+  ) {
+    for (var i = 0; i < txns.length; i++) {
+      final cardRepay = txns[i];
+      if (cardRepay.isDuplicate || cardRepay.flow != FlowType.repayment) {
+        continue;
+      }
+      final cardAcct = accountById[cardRepay.accountId];
+      if (cardAcct == null || cardAcct.kind != AccountKind.creditCard) {
+        continue;
+      }
+
+      for (var j = 0; j < txns.length; j++) {
+        if (i == j) continue;
+        final bankDebit = txns[j];
+        if (bankDebit.isDuplicate || !bankDebit.isDebit) continue;
+        final bankAcct = accountById[bankDebit.accountId];
+        if (bankAcct == null || bankAcct.kind != AccountKind.bank) continue;
+        if (bankDebit.amountPaise != cardRepay.amountPaise) continue;
+        final hours =
+            bankDebit.effectiveAt.difference(cardRepay.effectiveAt).inHours.abs();
+        if (hours <= 48) {
+          txns[j] = bankDebit.copyWith(
+            flow: FlowType.repayment,
+            linkedAccountId: cardRepay.accountId,
+            category: 'Card Repayments',
+          );
+          // Mark the card-side duplicate repayment leg so it is not double-applied
+          // when linkedAccountId already targets the card.
+          if (cardRepay.linkedAccountId == null) {
+            txns[i] = cardRepay.copyWith(
+              isDuplicate: true,
+              duplicateOfId: bankDebit.id,
+            );
+          }
+          break;
+        }
+      }
+    }
   }
 
   static List<TransferSuggestion> _detectTransferSuggestions(

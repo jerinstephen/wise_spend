@@ -537,6 +537,17 @@ class $AccountsTable extends Accounts
     type: DriftSqlType.int,
     requiredDuringInsert: false,
   );
+  static const VerificationMeta _manualBalanceUpdatedAtMeta =
+      const VerificationMeta('manualBalanceUpdatedAt');
+  @override
+  late final GeneratedColumn<DateTime> manualBalanceUpdatedAt =
+      GeneratedColumn<DateTime>(
+        'manual_balance_updated_at',
+        aliasedName,
+        true,
+        type: DriftSqlType.dateTime,
+        requiredDuringInsert: false,
+      );
   static const VerificationMeta _creditLimitPaiseMeta = const VerificationMeta(
     'creditLimitPaise',
   );
@@ -601,6 +612,7 @@ class $AccountsTable extends Accounts
     last4,
     kind,
     manualBalancePaise,
+    manualBalanceUpdatedAt,
     creditLimitPaise,
     statementCloseDay,
     dueDay,
@@ -665,6 +677,15 @@ class $AccountsTable extends Accounts
         manualBalancePaise.isAcceptableOrUnknown(
           data['manual_balance_paise']!,
           _manualBalancePaiseMeta,
+        ),
+      );
+    }
+    if (data.containsKey('manual_balance_updated_at')) {
+      context.handle(
+        _manualBalanceUpdatedAtMeta,
+        manualBalanceUpdatedAt.isAcceptableOrUnknown(
+          data['manual_balance_updated_at']!,
+          _manualBalanceUpdatedAtMeta,
         ),
       );
     }
@@ -737,6 +758,10 @@ class $AccountsTable extends Accounts
         DriftSqlType.int,
         data['${effectivePrefix}manual_balance_paise'],
       ),
+      manualBalanceUpdatedAt: attachedDatabase.typeMapping.read(
+        DriftSqlType.dateTime,
+        data['${effectivePrefix}manual_balance_updated_at'],
+      ),
       creditLimitPaise: attachedDatabase.typeMapping.read(
         DriftSqlType.int,
         data['${effectivePrefix}credit_limit_paise'],
@@ -773,6 +798,7 @@ class AccountRow extends DataClass implements Insertable<AccountRow> {
   final String last4;
   final String kind;
   final int? manualBalancePaise;
+  final DateTime? manualBalanceUpdatedAt;
   final int? creditLimitPaise;
   final int statementCloseDay;
   final int? dueDay;
@@ -785,6 +811,7 @@ class AccountRow extends DataClass implements Insertable<AccountRow> {
     required this.last4,
     required this.kind,
     this.manualBalancePaise,
+    this.manualBalanceUpdatedAt,
     this.creditLimitPaise,
     required this.statementCloseDay,
     this.dueDay,
@@ -801,6 +828,11 @@ class AccountRow extends DataClass implements Insertable<AccountRow> {
     map['kind'] = Variable<String>(kind);
     if (!nullToAbsent || manualBalancePaise != null) {
       map['manual_balance_paise'] = Variable<int>(manualBalancePaise);
+    }
+    if (!nullToAbsent || manualBalanceUpdatedAt != null) {
+      map['manual_balance_updated_at'] = Variable<DateTime>(
+        manualBalanceUpdatedAt,
+      );
     }
     if (!nullToAbsent || creditLimitPaise != null) {
       map['credit_limit_paise'] = Variable<int>(creditLimitPaise);
@@ -826,6 +858,9 @@ class AccountRow extends DataClass implements Insertable<AccountRow> {
       manualBalancePaise: manualBalancePaise == null && nullToAbsent
           ? const Value.absent()
           : Value(manualBalancePaise),
+      manualBalanceUpdatedAt: manualBalanceUpdatedAt == null && nullToAbsent
+          ? const Value.absent()
+          : Value(manualBalanceUpdatedAt),
       creditLimitPaise: creditLimitPaise == null && nullToAbsent
           ? const Value.absent()
           : Value(creditLimitPaise),
@@ -852,6 +887,9 @@ class AccountRow extends DataClass implements Insertable<AccountRow> {
       last4: serializer.fromJson<String>(json['last4']),
       kind: serializer.fromJson<String>(json['kind']),
       manualBalancePaise: serializer.fromJson<int?>(json['manualBalancePaise']),
+      manualBalanceUpdatedAt: serializer.fromJson<DateTime?>(
+        json['manualBalanceUpdatedAt'],
+      ),
       creditLimitPaise: serializer.fromJson<int?>(json['creditLimitPaise']),
       statementCloseDay: serializer.fromJson<int>(json['statementCloseDay']),
       dueDay: serializer.fromJson<int?>(json['dueDay']),
@@ -869,6 +907,9 @@ class AccountRow extends DataClass implements Insertable<AccountRow> {
       'last4': serializer.toJson<String>(last4),
       'kind': serializer.toJson<String>(kind),
       'manualBalancePaise': serializer.toJson<int?>(manualBalancePaise),
+      'manualBalanceUpdatedAt': serializer.toJson<DateTime?>(
+        manualBalanceUpdatedAt,
+      ),
       'creditLimitPaise': serializer.toJson<int?>(creditLimitPaise),
       'statementCloseDay': serializer.toJson<int>(statementCloseDay),
       'dueDay': serializer.toJson<int?>(dueDay),
@@ -884,6 +925,7 @@ class AccountRow extends DataClass implements Insertable<AccountRow> {
     String? last4,
     String? kind,
     Value<int?> manualBalancePaise = const Value.absent(),
+    Value<DateTime?> manualBalanceUpdatedAt = const Value.absent(),
     Value<int?> creditLimitPaise = const Value.absent(),
     int? statementCloseDay,
     Value<int?> dueDay = const Value.absent(),
@@ -898,6 +940,9 @@ class AccountRow extends DataClass implements Insertable<AccountRow> {
     manualBalancePaise: manualBalancePaise.present
         ? manualBalancePaise.value
         : this.manualBalancePaise,
+    manualBalanceUpdatedAt: manualBalanceUpdatedAt.present
+        ? manualBalanceUpdatedAt.value
+        : this.manualBalanceUpdatedAt,
     creditLimitPaise: creditLimitPaise.present
         ? creditLimitPaise.value
         : this.creditLimitPaise,
@@ -918,6 +963,9 @@ class AccountRow extends DataClass implements Insertable<AccountRow> {
       manualBalancePaise: data.manualBalancePaise.present
           ? data.manualBalancePaise.value
           : this.manualBalancePaise,
+      manualBalanceUpdatedAt: data.manualBalanceUpdatedAt.present
+          ? data.manualBalanceUpdatedAt.value
+          : this.manualBalanceUpdatedAt,
       creditLimitPaise: data.creditLimitPaise.present
           ? data.creditLimitPaise.value
           : this.creditLimitPaise,
@@ -941,6 +989,7 @@ class AccountRow extends DataClass implements Insertable<AccountRow> {
           ..write('last4: $last4, ')
           ..write('kind: $kind, ')
           ..write('manualBalancePaise: $manualBalancePaise, ')
+          ..write('manualBalanceUpdatedAt: $manualBalanceUpdatedAt, ')
           ..write('creditLimitPaise: $creditLimitPaise, ')
           ..write('statementCloseDay: $statementCloseDay, ')
           ..write('dueDay: $dueDay, ')
@@ -958,6 +1007,7 @@ class AccountRow extends DataClass implements Insertable<AccountRow> {
     last4,
     kind,
     manualBalancePaise,
+    manualBalanceUpdatedAt,
     creditLimitPaise,
     statementCloseDay,
     dueDay,
@@ -974,6 +1024,7 @@ class AccountRow extends DataClass implements Insertable<AccountRow> {
           other.last4 == this.last4 &&
           other.kind == this.kind &&
           other.manualBalancePaise == this.manualBalancePaise &&
+          other.manualBalanceUpdatedAt == this.manualBalanceUpdatedAt &&
           other.creditLimitPaise == this.creditLimitPaise &&
           other.statementCloseDay == this.statementCloseDay &&
           other.dueDay == this.dueDay &&
@@ -988,6 +1039,7 @@ class AccountsCompanion extends UpdateCompanion<AccountRow> {
   final Value<String> last4;
   final Value<String> kind;
   final Value<int?> manualBalancePaise;
+  final Value<DateTime?> manualBalanceUpdatedAt;
   final Value<int?> creditLimitPaise;
   final Value<int> statementCloseDay;
   final Value<int?> dueDay;
@@ -1001,6 +1053,7 @@ class AccountsCompanion extends UpdateCompanion<AccountRow> {
     this.last4 = const Value.absent(),
     this.kind = const Value.absent(),
     this.manualBalancePaise = const Value.absent(),
+    this.manualBalanceUpdatedAt = const Value.absent(),
     this.creditLimitPaise = const Value.absent(),
     this.statementCloseDay = const Value.absent(),
     this.dueDay = const Value.absent(),
@@ -1015,6 +1068,7 @@ class AccountsCompanion extends UpdateCompanion<AccountRow> {
     required String last4,
     required String kind,
     this.manualBalancePaise = const Value.absent(),
+    this.manualBalanceUpdatedAt = const Value.absent(),
     this.creditLimitPaise = const Value.absent(),
     this.statementCloseDay = const Value.absent(),
     this.dueDay = const Value.absent(),
@@ -1033,6 +1087,7 @@ class AccountsCompanion extends UpdateCompanion<AccountRow> {
     Expression<String>? last4,
     Expression<String>? kind,
     Expression<int>? manualBalancePaise,
+    Expression<DateTime>? manualBalanceUpdatedAt,
     Expression<int>? creditLimitPaise,
     Expression<int>? statementCloseDay,
     Expression<int>? dueDay,
@@ -1048,6 +1103,8 @@ class AccountsCompanion extends UpdateCompanion<AccountRow> {
       if (kind != null) 'kind': kind,
       if (manualBalancePaise != null)
         'manual_balance_paise': manualBalancePaise,
+      if (manualBalanceUpdatedAt != null)
+        'manual_balance_updated_at': manualBalanceUpdatedAt,
       if (creditLimitPaise != null) 'credit_limit_paise': creditLimitPaise,
       if (statementCloseDay != null) 'statement_close_day': statementCloseDay,
       if (dueDay != null) 'due_day': dueDay,
@@ -1064,6 +1121,7 @@ class AccountsCompanion extends UpdateCompanion<AccountRow> {
     Value<String>? last4,
     Value<String>? kind,
     Value<int?>? manualBalancePaise,
+    Value<DateTime?>? manualBalanceUpdatedAt,
     Value<int?>? creditLimitPaise,
     Value<int>? statementCloseDay,
     Value<int?>? dueDay,
@@ -1078,6 +1136,8 @@ class AccountsCompanion extends UpdateCompanion<AccountRow> {
       last4: last4 ?? this.last4,
       kind: kind ?? this.kind,
       manualBalancePaise: manualBalancePaise ?? this.manualBalancePaise,
+      manualBalanceUpdatedAt:
+          manualBalanceUpdatedAt ?? this.manualBalanceUpdatedAt,
       creditLimitPaise: creditLimitPaise ?? this.creditLimitPaise,
       statementCloseDay: statementCloseDay ?? this.statementCloseDay,
       dueDay: dueDay ?? this.dueDay,
@@ -1107,6 +1167,11 @@ class AccountsCompanion extends UpdateCompanion<AccountRow> {
     }
     if (manualBalancePaise.present) {
       map['manual_balance_paise'] = Variable<int>(manualBalancePaise.value);
+    }
+    if (manualBalanceUpdatedAt.present) {
+      map['manual_balance_updated_at'] = Variable<DateTime>(
+        manualBalanceUpdatedAt.value,
+      );
     }
     if (creditLimitPaise.present) {
       map['credit_limit_paise'] = Variable<int>(creditLimitPaise.value);
@@ -1138,6 +1203,7 @@ class AccountsCompanion extends UpdateCompanion<AccountRow> {
           ..write('last4: $last4, ')
           ..write('kind: $kind, ')
           ..write('manualBalancePaise: $manualBalancePaise, ')
+          ..write('manualBalanceUpdatedAt: $manualBalanceUpdatedAt, ')
           ..write('creditLimitPaise: $creditLimitPaise, ')
           ..write('statementCloseDay: $statementCloseDay, ')
           ..write('dueDay: $dueDay, ')
@@ -1207,6 +1273,17 @@ class $BalanceObservationsTable extends BalanceObservations
     type: DriftSqlType.int,
     requiredDuringInsert: false,
   );
+  static const VerificationMeta _reportedOutstandingPaiseMeta =
+      const VerificationMeta('reportedOutstandingPaise');
+  @override
+  late final GeneratedColumn<int> reportedOutstandingPaise =
+      GeneratedColumn<int>(
+        'reported_outstanding_paise',
+        aliasedName,
+        true,
+        type: DriftSqlType.int,
+        requiredDuringInsert: false,
+      );
   static const VerificationMeta _sourceIdMeta = const VerificationMeta(
     'sourceId',
   );
@@ -1240,6 +1317,7 @@ class $BalanceObservationsTable extends BalanceObservations
     observedAt,
     balancePaise,
     availableCreditPaise,
+    reportedOutstandingPaise,
     sourceId,
     isValid,
   ];
@@ -1296,6 +1374,15 @@ class $BalanceObservationsTable extends BalanceObservations
         ),
       );
     }
+    if (data.containsKey('reported_outstanding_paise')) {
+      context.handle(
+        _reportedOutstandingPaiseMeta,
+        reportedOutstandingPaise.isAcceptableOrUnknown(
+          data['reported_outstanding_paise']!,
+          _reportedOutstandingPaiseMeta,
+        ),
+      );
+    }
     if (data.containsKey('source_id')) {
       context.handle(
         _sourceIdMeta,
@@ -1337,6 +1424,10 @@ class $BalanceObservationsTable extends BalanceObservations
         DriftSqlType.int,
         data['${effectivePrefix}available_credit_paise'],
       ),
+      reportedOutstandingPaise: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}reported_outstanding_paise'],
+      ),
       sourceId: attachedDatabase.typeMapping.read(
         DriftSqlType.string,
         data['${effectivePrefix}source_id'],
@@ -1361,6 +1452,7 @@ class BalanceObservationRow extends DataClass
   final DateTime observedAt;
   final int balancePaise;
   final int? availableCreditPaise;
+  final int? reportedOutstandingPaise;
   final String? sourceId;
   final bool isValid;
   const BalanceObservationRow({
@@ -1369,6 +1461,7 @@ class BalanceObservationRow extends DataClass
     required this.observedAt,
     required this.balancePaise,
     this.availableCreditPaise,
+    this.reportedOutstandingPaise,
     this.sourceId,
     required this.isValid,
   });
@@ -1381,6 +1474,11 @@ class BalanceObservationRow extends DataClass
     map['balance_paise'] = Variable<int>(balancePaise);
     if (!nullToAbsent || availableCreditPaise != null) {
       map['available_credit_paise'] = Variable<int>(availableCreditPaise);
+    }
+    if (!nullToAbsent || reportedOutstandingPaise != null) {
+      map['reported_outstanding_paise'] = Variable<int>(
+        reportedOutstandingPaise,
+      );
     }
     if (!nullToAbsent || sourceId != null) {
       map['source_id'] = Variable<String>(sourceId);
@@ -1398,6 +1496,9 @@ class BalanceObservationRow extends DataClass
       availableCreditPaise: availableCreditPaise == null && nullToAbsent
           ? const Value.absent()
           : Value(availableCreditPaise),
+      reportedOutstandingPaise: reportedOutstandingPaise == null && nullToAbsent
+          ? const Value.absent()
+          : Value(reportedOutstandingPaise),
       sourceId: sourceId == null && nullToAbsent
           ? const Value.absent()
           : Value(sourceId),
@@ -1418,6 +1519,9 @@ class BalanceObservationRow extends DataClass
       availableCreditPaise: serializer.fromJson<int?>(
         json['availableCreditPaise'],
       ),
+      reportedOutstandingPaise: serializer.fromJson<int?>(
+        json['reportedOutstandingPaise'],
+      ),
       sourceId: serializer.fromJson<String?>(json['sourceId']),
       isValid: serializer.fromJson<bool>(json['isValid']),
     );
@@ -1431,6 +1535,9 @@ class BalanceObservationRow extends DataClass
       'observedAt': serializer.toJson<DateTime>(observedAt),
       'balancePaise': serializer.toJson<int>(balancePaise),
       'availableCreditPaise': serializer.toJson<int?>(availableCreditPaise),
+      'reportedOutstandingPaise': serializer.toJson<int?>(
+        reportedOutstandingPaise,
+      ),
       'sourceId': serializer.toJson<String?>(sourceId),
       'isValid': serializer.toJson<bool>(isValid),
     };
@@ -1442,6 +1549,7 @@ class BalanceObservationRow extends DataClass
     DateTime? observedAt,
     int? balancePaise,
     Value<int?> availableCreditPaise = const Value.absent(),
+    Value<int?> reportedOutstandingPaise = const Value.absent(),
     Value<String?> sourceId = const Value.absent(),
     bool? isValid,
   }) => BalanceObservationRow(
@@ -1452,6 +1560,9 @@ class BalanceObservationRow extends DataClass
     availableCreditPaise: availableCreditPaise.present
         ? availableCreditPaise.value
         : this.availableCreditPaise,
+    reportedOutstandingPaise: reportedOutstandingPaise.present
+        ? reportedOutstandingPaise.value
+        : this.reportedOutstandingPaise,
     sourceId: sourceId.present ? sourceId.value : this.sourceId,
     isValid: isValid ?? this.isValid,
   );
@@ -1468,6 +1579,9 @@ class BalanceObservationRow extends DataClass
       availableCreditPaise: data.availableCreditPaise.present
           ? data.availableCreditPaise.value
           : this.availableCreditPaise,
+      reportedOutstandingPaise: data.reportedOutstandingPaise.present
+          ? data.reportedOutstandingPaise.value
+          : this.reportedOutstandingPaise,
       sourceId: data.sourceId.present ? data.sourceId.value : this.sourceId,
       isValid: data.isValid.present ? data.isValid.value : this.isValid,
     );
@@ -1481,6 +1595,7 @@ class BalanceObservationRow extends DataClass
           ..write('observedAt: $observedAt, ')
           ..write('balancePaise: $balancePaise, ')
           ..write('availableCreditPaise: $availableCreditPaise, ')
+          ..write('reportedOutstandingPaise: $reportedOutstandingPaise, ')
           ..write('sourceId: $sourceId, ')
           ..write('isValid: $isValid')
           ..write(')'))
@@ -1494,6 +1609,7 @@ class BalanceObservationRow extends DataClass
     observedAt,
     balancePaise,
     availableCreditPaise,
+    reportedOutstandingPaise,
     sourceId,
     isValid,
   );
@@ -1506,6 +1622,7 @@ class BalanceObservationRow extends DataClass
           other.observedAt == this.observedAt &&
           other.balancePaise == this.balancePaise &&
           other.availableCreditPaise == this.availableCreditPaise &&
+          other.reportedOutstandingPaise == this.reportedOutstandingPaise &&
           other.sourceId == this.sourceId &&
           other.isValid == this.isValid);
 }
@@ -1517,6 +1634,7 @@ class BalanceObservationsCompanion
   final Value<DateTime> observedAt;
   final Value<int> balancePaise;
   final Value<int?> availableCreditPaise;
+  final Value<int?> reportedOutstandingPaise;
   final Value<String?> sourceId;
   final Value<bool> isValid;
   final Value<int> rowid;
@@ -1526,6 +1644,7 @@ class BalanceObservationsCompanion
     this.observedAt = const Value.absent(),
     this.balancePaise = const Value.absent(),
     this.availableCreditPaise = const Value.absent(),
+    this.reportedOutstandingPaise = const Value.absent(),
     this.sourceId = const Value.absent(),
     this.isValid = const Value.absent(),
     this.rowid = const Value.absent(),
@@ -1536,6 +1655,7 @@ class BalanceObservationsCompanion
     required DateTime observedAt,
     required int balancePaise,
     this.availableCreditPaise = const Value.absent(),
+    this.reportedOutstandingPaise = const Value.absent(),
     this.sourceId = const Value.absent(),
     this.isValid = const Value.absent(),
     this.rowid = const Value.absent(),
@@ -1549,6 +1669,7 @@ class BalanceObservationsCompanion
     Expression<DateTime>? observedAt,
     Expression<int>? balancePaise,
     Expression<int>? availableCreditPaise,
+    Expression<int>? reportedOutstandingPaise,
     Expression<String>? sourceId,
     Expression<bool>? isValid,
     Expression<int>? rowid,
@@ -1560,6 +1681,8 @@ class BalanceObservationsCompanion
       if (balancePaise != null) 'balance_paise': balancePaise,
       if (availableCreditPaise != null)
         'available_credit_paise': availableCreditPaise,
+      if (reportedOutstandingPaise != null)
+        'reported_outstanding_paise': reportedOutstandingPaise,
       if (sourceId != null) 'source_id': sourceId,
       if (isValid != null) 'is_valid': isValid,
       if (rowid != null) 'rowid': rowid,
@@ -1572,6 +1695,7 @@ class BalanceObservationsCompanion
     Value<DateTime>? observedAt,
     Value<int>? balancePaise,
     Value<int?>? availableCreditPaise,
+    Value<int?>? reportedOutstandingPaise,
     Value<String?>? sourceId,
     Value<bool>? isValid,
     Value<int>? rowid,
@@ -1582,6 +1706,8 @@ class BalanceObservationsCompanion
       observedAt: observedAt ?? this.observedAt,
       balancePaise: balancePaise ?? this.balancePaise,
       availableCreditPaise: availableCreditPaise ?? this.availableCreditPaise,
+      reportedOutstandingPaise:
+          reportedOutstandingPaise ?? this.reportedOutstandingPaise,
       sourceId: sourceId ?? this.sourceId,
       isValid: isValid ?? this.isValid,
       rowid: rowid ?? this.rowid,
@@ -1606,6 +1732,11 @@ class BalanceObservationsCompanion
     if (availableCreditPaise.present) {
       map['available_credit_paise'] = Variable<int>(availableCreditPaise.value);
     }
+    if (reportedOutstandingPaise.present) {
+      map['reported_outstanding_paise'] = Variable<int>(
+        reportedOutstandingPaise.value,
+      );
+    }
     if (sourceId.present) {
       map['source_id'] = Variable<String>(sourceId.value);
     }
@@ -1626,6 +1757,7 @@ class BalanceObservationsCompanion
           ..write('observedAt: $observedAt, ')
           ..write('balancePaise: $balancePaise, ')
           ..write('availableCreditPaise: $availableCreditPaise, ')
+          ..write('reportedOutstandingPaise: $reportedOutstandingPaise, ')
           ..write('sourceId: $sourceId, ')
           ..write('isValid: $isValid, ')
           ..write('rowid: $rowid')
@@ -1904,6 +2036,17 @@ class $TransactionsTable extends Transactions
     type: DriftSqlType.string,
     requiredDuringInsert: false,
   );
+  static const VerificationMeta _referenceNumberMeta = const VerificationMeta(
+    'referenceNumber',
+  );
+  @override
+  late final GeneratedColumn<String> referenceNumber = GeneratedColumn<String>(
+    'reference_number',
+    aliasedName,
+    true,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+  );
   @override
   List<GeneratedColumn> get $columns => [
     id,
@@ -1929,6 +2072,7 @@ class $TransactionsTable extends Transactions
     sourceRecordId,
     hasExplicitUserChoice,
     locationLabel,
+    referenceNumber,
   ];
   @override
   String get aliasedName => _alias ?? actualTableName;
@@ -2142,6 +2286,15 @@ class $TransactionsTable extends Transactions
         ),
       );
     }
+    if (data.containsKey('reference_number')) {
+      context.handle(
+        _referenceNumberMeta,
+        referenceNumber.isAcceptableOrUnknown(
+          data['reference_number']!,
+          _referenceNumberMeta,
+        ),
+      );
+    }
     return context;
   }
 
@@ -2243,6 +2396,10 @@ class $TransactionsTable extends Transactions
         DriftSqlType.string,
         data['${effectivePrefix}location_label'],
       ),
+      referenceNumber: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}reference_number'],
+      ),
     );
   }
 
@@ -2276,6 +2433,7 @@ class TransactionRow extends DataClass implements Insertable<TransactionRow> {
   final String? sourceRecordId;
   final bool hasExplicitUserChoice;
   final String? locationLabel;
+  final String? referenceNumber;
   const TransactionRow({
     required this.id,
     required this.fingerprint,
@@ -2300,6 +2458,7 @@ class TransactionRow extends DataClass implements Insertable<TransactionRow> {
     this.sourceRecordId,
     required this.hasExplicitUserChoice,
     this.locationLabel,
+    this.referenceNumber,
   });
   @override
   Map<String, Expression> toColumns(bool nullToAbsent) {
@@ -2336,6 +2495,9 @@ class TransactionRow extends DataClass implements Insertable<TransactionRow> {
     map['has_explicit_user_choice'] = Variable<bool>(hasExplicitUserChoice);
     if (!nullToAbsent || locationLabel != null) {
       map['location_label'] = Variable<String>(locationLabel);
+    }
+    if (!nullToAbsent || referenceNumber != null) {
+      map['reference_number'] = Variable<String>(referenceNumber);
     }
     return map;
   }
@@ -2375,6 +2537,9 @@ class TransactionRow extends DataClass implements Insertable<TransactionRow> {
       locationLabel: locationLabel == null && nullToAbsent
           ? const Value.absent()
           : Value(locationLabel),
+      referenceNumber: referenceNumber == null && nullToAbsent
+          ? const Value.absent()
+          : Value(referenceNumber),
     );
   }
 
@@ -2413,6 +2578,7 @@ class TransactionRow extends DataClass implements Insertable<TransactionRow> {
         json['hasExplicitUserChoice'],
       ),
       locationLabel: serializer.fromJson<String?>(json['locationLabel']),
+      referenceNumber: serializer.fromJson<String?>(json['referenceNumber']),
     );
   }
   @override
@@ -2442,6 +2608,7 @@ class TransactionRow extends DataClass implements Insertable<TransactionRow> {
       'sourceRecordId': serializer.toJson<String?>(sourceRecordId),
       'hasExplicitUserChoice': serializer.toJson<bool>(hasExplicitUserChoice),
       'locationLabel': serializer.toJson<String?>(locationLabel),
+      'referenceNumber': serializer.toJson<String?>(referenceNumber),
     };
   }
 
@@ -2469,6 +2636,7 @@ class TransactionRow extends DataClass implements Insertable<TransactionRow> {
     Value<String?> sourceRecordId = const Value.absent(),
     bool? hasExplicitUserChoice,
     Value<String?> locationLabel = const Value.absent(),
+    Value<String?> referenceNumber = const Value.absent(),
   }) => TransactionRow(
     id: id ?? this.id,
     fingerprint: fingerprint ?? this.fingerprint,
@@ -2504,6 +2672,9 @@ class TransactionRow extends DataClass implements Insertable<TransactionRow> {
     locationLabel: locationLabel.present
         ? locationLabel.value
         : this.locationLabel,
+    referenceNumber: referenceNumber.present
+        ? referenceNumber.value
+        : this.referenceNumber,
   );
   TransactionRow copyWithCompanion(TransactionsCompanion data) {
     return TransactionRow(
@@ -2560,6 +2731,9 @@ class TransactionRow extends DataClass implements Insertable<TransactionRow> {
       locationLabel: data.locationLabel.present
           ? data.locationLabel.value
           : this.locationLabel,
+      referenceNumber: data.referenceNumber.present
+          ? data.referenceNumber.value
+          : this.referenceNumber,
     );
   }
 
@@ -2588,7 +2762,8 @@ class TransactionRow extends DataClass implements Insertable<TransactionRow> {
           ..write('effectiveAt: $effectiveAt, ')
           ..write('sourceRecordId: $sourceRecordId, ')
           ..write('hasExplicitUserChoice: $hasExplicitUserChoice, ')
-          ..write('locationLabel: $locationLabel')
+          ..write('locationLabel: $locationLabel, ')
+          ..write('referenceNumber: $referenceNumber')
           ..write(')'))
         .toString();
   }
@@ -2618,6 +2793,7 @@ class TransactionRow extends DataClass implements Insertable<TransactionRow> {
     sourceRecordId,
     hasExplicitUserChoice,
     locationLabel,
+    referenceNumber,
   ]);
   @override
   bool operator ==(Object other) =>
@@ -2645,7 +2821,8 @@ class TransactionRow extends DataClass implements Insertable<TransactionRow> {
           other.effectiveAt == this.effectiveAt &&
           other.sourceRecordId == this.sourceRecordId &&
           other.hasExplicitUserChoice == this.hasExplicitUserChoice &&
-          other.locationLabel == this.locationLabel);
+          other.locationLabel == this.locationLabel &&
+          other.referenceNumber == this.referenceNumber);
 }
 
 class TransactionsCompanion extends UpdateCompanion<TransactionRow> {
@@ -2672,6 +2849,7 @@ class TransactionsCompanion extends UpdateCompanion<TransactionRow> {
   final Value<String?> sourceRecordId;
   final Value<bool> hasExplicitUserChoice;
   final Value<String?> locationLabel;
+  final Value<String?> referenceNumber;
   final Value<int> rowid;
   const TransactionsCompanion({
     this.id = const Value.absent(),
@@ -2697,6 +2875,7 @@ class TransactionsCompanion extends UpdateCompanion<TransactionRow> {
     this.sourceRecordId = const Value.absent(),
     this.hasExplicitUserChoice = const Value.absent(),
     this.locationLabel = const Value.absent(),
+    this.referenceNumber = const Value.absent(),
     this.rowid = const Value.absent(),
   });
   TransactionsCompanion.insert({
@@ -2723,6 +2902,7 @@ class TransactionsCompanion extends UpdateCompanion<TransactionRow> {
     this.sourceRecordId = const Value.absent(),
     this.hasExplicitUserChoice = const Value.absent(),
     this.locationLabel = const Value.absent(),
+    this.referenceNumber = const Value.absent(),
     this.rowid = const Value.absent(),
   }) : id = Value(id),
        fingerprint = Value(fingerprint),
@@ -2758,6 +2938,7 @@ class TransactionsCompanion extends UpdateCompanion<TransactionRow> {
     Expression<String>? sourceRecordId,
     Expression<bool>? hasExplicitUserChoice,
     Expression<String>? locationLabel,
+    Expression<String>? referenceNumber,
     Expression<int>? rowid,
   }) {
     return RawValuesInsertable({
@@ -2789,6 +2970,7 @@ class TransactionsCompanion extends UpdateCompanion<TransactionRow> {
       if (hasExplicitUserChoice != null)
         'has_explicit_user_choice': hasExplicitUserChoice,
       if (locationLabel != null) 'location_label': locationLabel,
+      if (referenceNumber != null) 'reference_number': referenceNumber,
       if (rowid != null) 'rowid': rowid,
     });
   }
@@ -2817,6 +2999,7 @@ class TransactionsCompanion extends UpdateCompanion<TransactionRow> {
     Value<String?>? sourceRecordId,
     Value<bool>? hasExplicitUserChoice,
     Value<String?>? locationLabel,
+    Value<String?>? referenceNumber,
     Value<int>? rowid,
   }) {
     return TransactionsCompanion(
@@ -2846,6 +3029,7 @@ class TransactionsCompanion extends UpdateCompanion<TransactionRow> {
       hasExplicitUserChoice:
           hasExplicitUserChoice ?? this.hasExplicitUserChoice,
       locationLabel: locationLabel ?? this.locationLabel,
+      referenceNumber: referenceNumber ?? this.referenceNumber,
       rowid: rowid ?? this.rowid,
     );
   }
@@ -2928,6 +3112,9 @@ class TransactionsCompanion extends UpdateCompanion<TransactionRow> {
     if (locationLabel.present) {
       map['location_label'] = Variable<String>(locationLabel.value);
     }
+    if (referenceNumber.present) {
+      map['reference_number'] = Variable<String>(referenceNumber.value);
+    }
     if (rowid.present) {
       map['rowid'] = Variable<int>(rowid.value);
     }
@@ -2960,6 +3147,7 @@ class TransactionsCompanion extends UpdateCompanion<TransactionRow> {
           ..write('sourceRecordId: $sourceRecordId, ')
           ..write('hasExplicitUserChoice: $hasExplicitUserChoice, ')
           ..write('locationLabel: $locationLabel, ')
+          ..write('referenceNumber: $referenceNumber, ')
           ..write('rowid: $rowid')
           ..write(')'))
         .toString();
@@ -3850,6 +4038,21 @@ class $CardStatementsTable extends CardStatements
     type: DriftSqlType.int,
     requiredDuringInsert: false,
   );
+  static const VerificationMeta _isEmiOfferMeta = const VerificationMeta(
+    'isEmiOffer',
+  );
+  @override
+  late final GeneratedColumn<bool> isEmiOffer = GeneratedColumn<bool>(
+    'is_emi_offer',
+    aliasedName,
+    false,
+    type: DriftSqlType.bool,
+    requiredDuringInsert: false,
+    defaultConstraints: GeneratedColumn.constraintIsAlways(
+      'CHECK ("is_emi_offer" IN (0, 1))',
+    ),
+    defaultValue: const Constant(false),
+  );
   @override
   List<GeneratedColumn> get $columns => [
     id,
@@ -3860,6 +4063,7 @@ class $CardStatementsTable extends CardStatements
     statementBalancePaise,
     minimumDuePaise,
     aprBps,
+    isEmiOffer,
   ];
   @override
   String get aliasedName => _alias ?? actualTableName;
@@ -3941,6 +4145,15 @@ class $CardStatementsTable extends CardStatements
         aprBps.isAcceptableOrUnknown(data['apr_bps']!, _aprBpsMeta),
       );
     }
+    if (data.containsKey('is_emi_offer')) {
+      context.handle(
+        _isEmiOfferMeta,
+        isEmiOffer.isAcceptableOrUnknown(
+          data['is_emi_offer']!,
+          _isEmiOfferMeta,
+        ),
+      );
+    }
     return context;
   }
 
@@ -3982,6 +4195,10 @@ class $CardStatementsTable extends CardStatements
         DriftSqlType.int,
         data['${effectivePrefix}apr_bps'],
       ),
+      isEmiOffer: attachedDatabase.typeMapping.read(
+        DriftSqlType.bool,
+        data['${effectivePrefix}is_emi_offer'],
+      )!,
     );
   }
 
@@ -4001,6 +4218,7 @@ class CardStatementRow extends DataClass
   final int statementBalancePaise;
   final int minimumDuePaise;
   final int? aprBps;
+  final bool isEmiOffer;
   const CardStatementRow({
     required this.id,
     required this.cardAccountId,
@@ -4010,6 +4228,7 @@ class CardStatementRow extends DataClass
     required this.statementBalancePaise,
     required this.minimumDuePaise,
     this.aprBps,
+    required this.isEmiOffer,
   });
   @override
   Map<String, Expression> toColumns(bool nullToAbsent) {
@@ -4024,6 +4243,7 @@ class CardStatementRow extends DataClass
     if (!nullToAbsent || aprBps != null) {
       map['apr_bps'] = Variable<int>(aprBps);
     }
+    map['is_emi_offer'] = Variable<bool>(isEmiOffer);
     return map;
   }
 
@@ -4039,6 +4259,7 @@ class CardStatementRow extends DataClass
       aprBps: aprBps == null && nullToAbsent
           ? const Value.absent()
           : Value(aprBps),
+      isEmiOffer: Value(isEmiOffer),
     );
   }
 
@@ -4058,6 +4279,7 @@ class CardStatementRow extends DataClass
       ),
       minimumDuePaise: serializer.fromJson<int>(json['minimumDuePaise']),
       aprBps: serializer.fromJson<int?>(json['aprBps']),
+      isEmiOffer: serializer.fromJson<bool>(json['isEmiOffer']),
     );
   }
   @override
@@ -4072,6 +4294,7 @@ class CardStatementRow extends DataClass
       'statementBalancePaise': serializer.toJson<int>(statementBalancePaise),
       'minimumDuePaise': serializer.toJson<int>(minimumDuePaise),
       'aprBps': serializer.toJson<int?>(aprBps),
+      'isEmiOffer': serializer.toJson<bool>(isEmiOffer),
     };
   }
 
@@ -4084,6 +4307,7 @@ class CardStatementRow extends DataClass
     int? statementBalancePaise,
     int? minimumDuePaise,
     Value<int?> aprBps = const Value.absent(),
+    bool? isEmiOffer,
   }) => CardStatementRow(
     id: id ?? this.id,
     cardAccountId: cardAccountId ?? this.cardAccountId,
@@ -4093,6 +4317,7 @@ class CardStatementRow extends DataClass
     statementBalancePaise: statementBalancePaise ?? this.statementBalancePaise,
     minimumDuePaise: minimumDuePaise ?? this.minimumDuePaise,
     aprBps: aprBps.present ? aprBps.value : this.aprBps,
+    isEmiOffer: isEmiOffer ?? this.isEmiOffer,
   );
   CardStatementRow copyWithCompanion(CardStatementsCompanion data) {
     return CardStatementRow(
@@ -4114,6 +4339,9 @@ class CardStatementRow extends DataClass
           ? data.minimumDuePaise.value
           : this.minimumDuePaise,
       aprBps: data.aprBps.present ? data.aprBps.value : this.aprBps,
+      isEmiOffer: data.isEmiOffer.present
+          ? data.isEmiOffer.value
+          : this.isEmiOffer,
     );
   }
 
@@ -4127,7 +4355,8 @@ class CardStatementRow extends DataClass
           ..write('dueDate: $dueDate, ')
           ..write('statementBalancePaise: $statementBalancePaise, ')
           ..write('minimumDuePaise: $minimumDuePaise, ')
-          ..write('aprBps: $aprBps')
+          ..write('aprBps: $aprBps, ')
+          ..write('isEmiOffer: $isEmiOffer')
           ..write(')'))
         .toString();
   }
@@ -4142,6 +4371,7 @@ class CardStatementRow extends DataClass
     statementBalancePaise,
     minimumDuePaise,
     aprBps,
+    isEmiOffer,
   );
   @override
   bool operator ==(Object other) =>
@@ -4154,7 +4384,8 @@ class CardStatementRow extends DataClass
           other.dueDate == this.dueDate &&
           other.statementBalancePaise == this.statementBalancePaise &&
           other.minimumDuePaise == this.minimumDuePaise &&
-          other.aprBps == this.aprBps);
+          other.aprBps == this.aprBps &&
+          other.isEmiOffer == this.isEmiOffer);
 }
 
 class CardStatementsCompanion extends UpdateCompanion<CardStatementRow> {
@@ -4166,6 +4397,7 @@ class CardStatementsCompanion extends UpdateCompanion<CardStatementRow> {
   final Value<int> statementBalancePaise;
   final Value<int> minimumDuePaise;
   final Value<int?> aprBps;
+  final Value<bool> isEmiOffer;
   final Value<int> rowid;
   const CardStatementsCompanion({
     this.id = const Value.absent(),
@@ -4176,6 +4408,7 @@ class CardStatementsCompanion extends UpdateCompanion<CardStatementRow> {
     this.statementBalancePaise = const Value.absent(),
     this.minimumDuePaise = const Value.absent(),
     this.aprBps = const Value.absent(),
+    this.isEmiOffer = const Value.absent(),
     this.rowid = const Value.absent(),
   });
   CardStatementsCompanion.insert({
@@ -4187,6 +4420,7 @@ class CardStatementsCompanion extends UpdateCompanion<CardStatementRow> {
     required int statementBalancePaise,
     required int minimumDuePaise,
     this.aprBps = const Value.absent(),
+    this.isEmiOffer = const Value.absent(),
     this.rowid = const Value.absent(),
   }) : id = Value(id),
        cardAccountId = Value(cardAccountId),
@@ -4204,6 +4438,7 @@ class CardStatementsCompanion extends UpdateCompanion<CardStatementRow> {
     Expression<int>? statementBalancePaise,
     Expression<int>? minimumDuePaise,
     Expression<int>? aprBps,
+    Expression<bool>? isEmiOffer,
     Expression<int>? rowid,
   }) {
     return RawValuesInsertable({
@@ -4216,6 +4451,7 @@ class CardStatementsCompanion extends UpdateCompanion<CardStatementRow> {
         'statement_balance_paise': statementBalancePaise,
       if (minimumDuePaise != null) 'minimum_due_paise': minimumDuePaise,
       if (aprBps != null) 'apr_bps': aprBps,
+      if (isEmiOffer != null) 'is_emi_offer': isEmiOffer,
       if (rowid != null) 'rowid': rowid,
     });
   }
@@ -4229,6 +4465,7 @@ class CardStatementsCompanion extends UpdateCompanion<CardStatementRow> {
     Value<int>? statementBalancePaise,
     Value<int>? minimumDuePaise,
     Value<int?>? aprBps,
+    Value<bool>? isEmiOffer,
     Value<int>? rowid,
   }) {
     return CardStatementsCompanion(
@@ -4241,6 +4478,7 @@ class CardStatementsCompanion extends UpdateCompanion<CardStatementRow> {
           statementBalancePaise ?? this.statementBalancePaise,
       minimumDuePaise: minimumDuePaise ?? this.minimumDuePaise,
       aprBps: aprBps ?? this.aprBps,
+      isEmiOffer: isEmiOffer ?? this.isEmiOffer,
       rowid: rowid ?? this.rowid,
     );
   }
@@ -4274,6 +4512,9 @@ class CardStatementsCompanion extends UpdateCompanion<CardStatementRow> {
     if (aprBps.present) {
       map['apr_bps'] = Variable<int>(aprBps.value);
     }
+    if (isEmiOffer.present) {
+      map['is_emi_offer'] = Variable<bool>(isEmiOffer.value);
+    }
     if (rowid.present) {
       map['rowid'] = Variable<int>(rowid.value);
     }
@@ -4291,6 +4532,7 @@ class CardStatementsCompanion extends UpdateCompanion<CardStatementRow> {
           ..write('statementBalancePaise: $statementBalancePaise, ')
           ..write('minimumDuePaise: $minimumDuePaise, ')
           ..write('aprBps: $aprBps, ')
+          ..write('isEmiOffer: $isEmiOffer, ')
           ..write('rowid: $rowid')
           ..write(')'))
         .toString();
@@ -6857,6 +7099,18 @@ class $WidgetPlacementsTable extends WidgetPlacements
         requiredDuringInsert: false,
         defaultValue: const Constant(600000),
       );
+  static const VerificationMeta _widgetModeMeta = const VerificationMeta(
+    'widgetMode',
+  );
+  @override
+  late final GeneratedColumn<String> widgetMode = GeneratedColumn<String>(
+    'widget_mode',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+    defaultValue: const Constant('summary'),
+  );
   static const VerificationMeta _ownerTokenMeta = const VerificationMeta(
     'ownerToken',
   );
@@ -6886,6 +7140,7 @@ class $WidgetPlacementsTable extends WidgetPlacements
     monthlyLimitPaise,
     statementDayOverride,
     lowBalanceThresholdPaise,
+    widgetMode,
     ownerToken,
     updatedAt,
   ];
@@ -6943,6 +7198,12 @@ class $WidgetPlacementsTable extends WidgetPlacements
         ),
       );
     }
+    if (data.containsKey('widget_mode')) {
+      context.handle(
+        _widgetModeMeta,
+        widgetMode.isAcceptableOrUnknown(data['widget_mode']!, _widgetModeMeta),
+      );
+    }
     if (data.containsKey('owner_token')) {
       context.handle(
         _ownerTokenMeta,
@@ -6988,6 +7249,10 @@ class $WidgetPlacementsTable extends WidgetPlacements
         DriftSqlType.int,
         data['${effectivePrefix}low_balance_threshold_paise'],
       )!,
+      widgetMode: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}widget_mode'],
+      )!,
       ownerToken: attachedDatabase.typeMapping.read(
         DriftSqlType.string,
         data['${effectivePrefix}owner_token'],
@@ -7012,6 +7277,7 @@ class WidgetPlacementRow extends DataClass
   final int? monthlyLimitPaise;
   final int? statementDayOverride;
   final int lowBalanceThresholdPaise;
+  final String widgetMode;
   final String ownerToken;
   final DateTime updatedAt;
   const WidgetPlacementRow({
@@ -7020,6 +7286,7 @@ class WidgetPlacementRow extends DataClass
     this.monthlyLimitPaise,
     this.statementDayOverride,
     required this.lowBalanceThresholdPaise,
+    required this.widgetMode,
     required this.ownerToken,
     required this.updatedAt,
   });
@@ -7039,6 +7306,7 @@ class WidgetPlacementRow extends DataClass
     map['low_balance_threshold_paise'] = Variable<int>(
       lowBalanceThresholdPaise,
     );
+    map['widget_mode'] = Variable<String>(widgetMode);
     map['owner_token'] = Variable<String>(ownerToken);
     map['updated_at'] = Variable<DateTime>(updatedAt);
     return map;
@@ -7057,6 +7325,7 @@ class WidgetPlacementRow extends DataClass
           ? const Value.absent()
           : Value(statementDayOverride),
       lowBalanceThresholdPaise: Value(lowBalanceThresholdPaise),
+      widgetMode: Value(widgetMode),
       ownerToken: Value(ownerToken),
       updatedAt: Value(updatedAt),
     );
@@ -7077,6 +7346,7 @@ class WidgetPlacementRow extends DataClass
       lowBalanceThresholdPaise: serializer.fromJson<int>(
         json['lowBalanceThresholdPaise'],
       ),
+      widgetMode: serializer.fromJson<String>(json['widgetMode']),
       ownerToken: serializer.fromJson<String>(json['ownerToken']),
       updatedAt: serializer.fromJson<DateTime>(json['updatedAt']),
     );
@@ -7092,6 +7362,7 @@ class WidgetPlacementRow extends DataClass
       'lowBalanceThresholdPaise': serializer.toJson<int>(
         lowBalanceThresholdPaise,
       ),
+      'widgetMode': serializer.toJson<String>(widgetMode),
       'ownerToken': serializer.toJson<String>(ownerToken),
       'updatedAt': serializer.toJson<DateTime>(updatedAt),
     };
@@ -7103,6 +7374,7 @@ class WidgetPlacementRow extends DataClass
     Value<int?> monthlyLimitPaise = const Value.absent(),
     Value<int?> statementDayOverride = const Value.absent(),
     int? lowBalanceThresholdPaise,
+    String? widgetMode,
     String? ownerToken,
     DateTime? updatedAt,
   }) => WidgetPlacementRow(
@@ -7118,6 +7390,7 @@ class WidgetPlacementRow extends DataClass
         : this.statementDayOverride,
     lowBalanceThresholdPaise:
         lowBalanceThresholdPaise ?? this.lowBalanceThresholdPaise,
+    widgetMode: widgetMode ?? this.widgetMode,
     ownerToken: ownerToken ?? this.ownerToken,
     updatedAt: updatedAt ?? this.updatedAt,
   );
@@ -7136,6 +7409,9 @@ class WidgetPlacementRow extends DataClass
       lowBalanceThresholdPaise: data.lowBalanceThresholdPaise.present
           ? data.lowBalanceThresholdPaise.value
           : this.lowBalanceThresholdPaise,
+      widgetMode: data.widgetMode.present
+          ? data.widgetMode.value
+          : this.widgetMode,
       ownerToken: data.ownerToken.present
           ? data.ownerToken.value
           : this.ownerToken,
@@ -7151,6 +7427,7 @@ class WidgetPlacementRow extends DataClass
           ..write('monthlyLimitPaise: $monthlyLimitPaise, ')
           ..write('statementDayOverride: $statementDayOverride, ')
           ..write('lowBalanceThresholdPaise: $lowBalanceThresholdPaise, ')
+          ..write('widgetMode: $widgetMode, ')
           ..write('ownerToken: $ownerToken, ')
           ..write('updatedAt: $updatedAt')
           ..write(')'))
@@ -7164,6 +7441,7 @@ class WidgetPlacementRow extends DataClass
     monthlyLimitPaise,
     statementDayOverride,
     lowBalanceThresholdPaise,
+    widgetMode,
     ownerToken,
     updatedAt,
   );
@@ -7176,6 +7454,7 @@ class WidgetPlacementRow extends DataClass
           other.monthlyLimitPaise == this.monthlyLimitPaise &&
           other.statementDayOverride == this.statementDayOverride &&
           other.lowBalanceThresholdPaise == this.lowBalanceThresholdPaise &&
+          other.widgetMode == this.widgetMode &&
           other.ownerToken == this.ownerToken &&
           other.updatedAt == this.updatedAt);
 }
@@ -7186,6 +7465,7 @@ class WidgetPlacementsCompanion extends UpdateCompanion<WidgetPlacementRow> {
   final Value<int?> monthlyLimitPaise;
   final Value<int?> statementDayOverride;
   final Value<int> lowBalanceThresholdPaise;
+  final Value<String> widgetMode;
   final Value<String> ownerToken;
   final Value<DateTime> updatedAt;
   const WidgetPlacementsCompanion({
@@ -7194,6 +7474,7 @@ class WidgetPlacementsCompanion extends UpdateCompanion<WidgetPlacementRow> {
     this.monthlyLimitPaise = const Value.absent(),
     this.statementDayOverride = const Value.absent(),
     this.lowBalanceThresholdPaise = const Value.absent(),
+    this.widgetMode = const Value.absent(),
     this.ownerToken = const Value.absent(),
     this.updatedAt = const Value.absent(),
   });
@@ -7203,6 +7484,7 @@ class WidgetPlacementsCompanion extends UpdateCompanion<WidgetPlacementRow> {
     this.monthlyLimitPaise = const Value.absent(),
     this.statementDayOverride = const Value.absent(),
     this.lowBalanceThresholdPaise = const Value.absent(),
+    this.widgetMode = const Value.absent(),
     required String ownerToken,
     required DateTime updatedAt,
   }) : ownerToken = Value(ownerToken),
@@ -7213,6 +7495,7 @@ class WidgetPlacementsCompanion extends UpdateCompanion<WidgetPlacementRow> {
     Expression<int>? monthlyLimitPaise,
     Expression<int>? statementDayOverride,
     Expression<int>? lowBalanceThresholdPaise,
+    Expression<String>? widgetMode,
     Expression<String>? ownerToken,
     Expression<DateTime>? updatedAt,
   }) {
@@ -7224,6 +7507,7 @@ class WidgetPlacementsCompanion extends UpdateCompanion<WidgetPlacementRow> {
         'statement_day_override': statementDayOverride,
       if (lowBalanceThresholdPaise != null)
         'low_balance_threshold_paise': lowBalanceThresholdPaise,
+      if (widgetMode != null) 'widget_mode': widgetMode,
       if (ownerToken != null) 'owner_token': ownerToken,
       if (updatedAt != null) 'updated_at': updatedAt,
     });
@@ -7235,6 +7519,7 @@ class WidgetPlacementsCompanion extends UpdateCompanion<WidgetPlacementRow> {
     Value<int?>? monthlyLimitPaise,
     Value<int?>? statementDayOverride,
     Value<int>? lowBalanceThresholdPaise,
+    Value<String>? widgetMode,
     Value<String>? ownerToken,
     Value<DateTime>? updatedAt,
   }) {
@@ -7245,6 +7530,7 @@ class WidgetPlacementsCompanion extends UpdateCompanion<WidgetPlacementRow> {
       statementDayOverride: statementDayOverride ?? this.statementDayOverride,
       lowBalanceThresholdPaise:
           lowBalanceThresholdPaise ?? this.lowBalanceThresholdPaise,
+      widgetMode: widgetMode ?? this.widgetMode,
       ownerToken: ownerToken ?? this.ownerToken,
       updatedAt: updatedAt ?? this.updatedAt,
     );
@@ -7270,6 +7556,9 @@ class WidgetPlacementsCompanion extends UpdateCompanion<WidgetPlacementRow> {
         lowBalanceThresholdPaise.value,
       );
     }
+    if (widgetMode.present) {
+      map['widget_mode'] = Variable<String>(widgetMode.value);
+    }
     if (ownerToken.present) {
       map['owner_token'] = Variable<String>(ownerToken.value);
     }
@@ -7287,6 +7576,7 @@ class WidgetPlacementsCompanion extends UpdateCompanion<WidgetPlacementRow> {
           ..write('monthlyLimitPaise: $monthlyLimitPaise, ')
           ..write('statementDayOverride: $statementDayOverride, ')
           ..write('lowBalanceThresholdPaise: $lowBalanceThresholdPaise, ')
+          ..write('widgetMode: $widgetMode, ')
           ..write('ownerToken: $ownerToken, ')
           ..write('updatedAt: $updatedAt')
           ..write(')'))
@@ -8165,6 +8455,7 @@ typedef $$AccountsTableCreateCompanionBuilder = AccountsCompanion Function({
   required String last4,
   required String kind,
   Value<int?> manualBalancePaise,
+  Value<DateTime?> manualBalanceUpdatedAt,
   Value<int?> creditLimitPaise,
   Value<int> statementCloseDay,
   Value<int?> dueDay,
@@ -8179,6 +8470,7 @@ typedef $$AccountsTableUpdateCompanionBuilder = AccountsCompanion Function({
   Value<String> last4,
   Value<String> kind,
   Value<int?> manualBalancePaise,
+  Value<DateTime?> manualBalanceUpdatedAt,
   Value<int?> creditLimitPaise,
   Value<int> statementCloseDay,
   Value<int?> dueDay,
@@ -8223,6 +8515,11 @@ class $$AccountsTableFilterComposer
 
   ColumnFilters<int> get manualBalancePaise => $composableBuilder(
     column: $table.manualBalancePaise,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<DateTime> get manualBalanceUpdatedAt => $composableBuilder(
+    column: $table.manualBalanceUpdatedAt,
     builder: (column) => ColumnFilters(column),
   );
 
@@ -8291,6 +8588,11 @@ class $$AccountsTableOrderingComposer
     builder: (column) => ColumnOrderings(column),
   );
 
+  ColumnOrderings<DateTime> get manualBalanceUpdatedAt => $composableBuilder(
+    column: $table.manualBalanceUpdatedAt,
+    builder: (column) => ColumnOrderings(column),
+  );
+
   ColumnOrderings<int> get creditLimitPaise => $composableBuilder(
     column: $table.creditLimitPaise,
     builder: (column) => ColumnOrderings(column),
@@ -8345,6 +8647,11 @@ class $$AccountsTableAnnotationComposer
 
   GeneratedColumn<int> get manualBalancePaise => $composableBuilder(
     column: $table.manualBalancePaise,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<DateTime> get manualBalanceUpdatedAt => $composableBuilder(
+    column: $table.manualBalanceUpdatedAt,
     builder: (column) => column,
   );
 
@@ -8407,6 +8714,7 @@ class $$AccountsTableTableManager
                 Value<String> last4 = const Value.absent(),
                 Value<String> kind = const Value.absent(),
                 Value<int?> manualBalancePaise = const Value.absent(),
+                Value<DateTime?> manualBalanceUpdatedAt = const Value.absent(),
                 Value<int?> creditLimitPaise = const Value.absent(),
                 Value<int> statementCloseDay = const Value.absent(),
                 Value<int?> dueDay = const Value.absent(),
@@ -8420,6 +8728,7 @@ class $$AccountsTableTableManager
                 last4: last4,
                 kind: kind,
                 manualBalancePaise: manualBalancePaise,
+                manualBalanceUpdatedAt: manualBalanceUpdatedAt,
                 creditLimitPaise: creditLimitPaise,
                 statementCloseDay: statementCloseDay,
                 dueDay: dueDay,
@@ -8435,6 +8744,7 @@ class $$AccountsTableTableManager
                 required String last4,
                 required String kind,
                 Value<int?> manualBalancePaise = const Value.absent(),
+                Value<DateTime?> manualBalanceUpdatedAt = const Value.absent(),
                 Value<int?> creditLimitPaise = const Value.absent(),
                 Value<int> statementCloseDay = const Value.absent(),
                 Value<int?> dueDay = const Value.absent(),
@@ -8448,6 +8758,7 @@ class $$AccountsTableTableManager
                 last4: last4,
                 kind: kind,
                 manualBalancePaise: manualBalancePaise,
+                manualBalanceUpdatedAt: manualBalanceUpdatedAt,
                 creditLimitPaise: creditLimitPaise,
                 statementCloseDay: statementCloseDay,
                 dueDay: dueDay,
@@ -8496,6 +8807,7 @@ typedef $$BalanceObservationsTableCreateCompanionBuilder =
       required DateTime observedAt,
       required int balancePaise,
       Value<int?> availableCreditPaise,
+      Value<int?> reportedOutstandingPaise,
       Value<String?> sourceId,
       Value<bool> isValid,
       Value<int> rowid,
@@ -8507,6 +8819,7 @@ typedef $$BalanceObservationsTableUpdateCompanionBuilder =
       Value<DateTime> observedAt,
       Value<int> balancePaise,
       Value<int?> availableCreditPaise,
+      Value<int?> reportedOutstandingPaise,
       Value<String?> sourceId,
       Value<bool> isValid,
       Value<int> rowid,
@@ -8543,6 +8856,11 @@ class $$BalanceObservationsTableFilterComposer
 
   ColumnFilters<int> get availableCreditPaise => $composableBuilder(
     column: $table.availableCreditPaise,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get reportedOutstandingPaise => $composableBuilder(
+    column: $table.reportedOutstandingPaise,
     builder: (column) => ColumnFilters(column),
   );
 
@@ -8591,6 +8909,11 @@ class $$BalanceObservationsTableOrderingComposer
     builder: (column) => ColumnOrderings(column),
   );
 
+  ColumnOrderings<int> get reportedOutstandingPaise => $composableBuilder(
+    column: $table.reportedOutstandingPaise,
+    builder: (column) => ColumnOrderings(column),
+  );
+
   ColumnOrderings<String> get sourceId => $composableBuilder(
     column: $table.sourceId,
     builder: (column) => ColumnOrderings(column),
@@ -8629,6 +8952,11 @@ class $$BalanceObservationsTableAnnotationComposer
 
   GeneratedColumn<int> get availableCreditPaise => $composableBuilder(
     column: $table.availableCreditPaise,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<int> get reportedOutstandingPaise => $composableBuilder(
+    column: $table.reportedOutstandingPaise,
     builder: (column) => column,
   );
 
@@ -8687,6 +9015,7 @@ class $$BalanceObservationsTableTableManager
                 Value<DateTime> observedAt = const Value.absent(),
                 Value<int> balancePaise = const Value.absent(),
                 Value<int?> availableCreditPaise = const Value.absent(),
+                Value<int?> reportedOutstandingPaise = const Value.absent(),
                 Value<String?> sourceId = const Value.absent(),
                 Value<bool> isValid = const Value.absent(),
                 Value<int> rowid = const Value.absent(),
@@ -8696,6 +9025,7 @@ class $$BalanceObservationsTableTableManager
                 observedAt: observedAt,
                 balancePaise: balancePaise,
                 availableCreditPaise: availableCreditPaise,
+                reportedOutstandingPaise: reportedOutstandingPaise,
                 sourceId: sourceId,
                 isValid: isValid,
                 rowid: rowid,
@@ -8707,6 +9037,7 @@ class $$BalanceObservationsTableTableManager
                 required DateTime observedAt,
                 required int balancePaise,
                 Value<int?> availableCreditPaise = const Value.absent(),
+                Value<int?> reportedOutstandingPaise = const Value.absent(),
                 Value<String?> sourceId = const Value.absent(),
                 Value<bool> isValid = const Value.absent(),
                 Value<int> rowid = const Value.absent(),
@@ -8716,6 +9047,7 @@ class $$BalanceObservationsTableTableManager
                 observedAt: observedAt,
                 balancePaise: balancePaise,
                 availableCreditPaise: availableCreditPaise,
+                reportedOutstandingPaise: reportedOutstandingPaise,
                 sourceId: sourceId,
                 isValid: isValid,
                 rowid: rowid,
@@ -8785,6 +9117,7 @@ typedef $$TransactionsTableCreateCompanionBuilder =
       Value<String?> sourceRecordId,
       Value<bool> hasExplicitUserChoice,
       Value<String?> locationLabel,
+      Value<String?> referenceNumber,
       Value<int> rowid,
     });
 typedef $$TransactionsTableUpdateCompanionBuilder =
@@ -8812,6 +9145,7 @@ typedef $$TransactionsTableUpdateCompanionBuilder =
       Value<String?> sourceRecordId,
       Value<bool> hasExplicitUserChoice,
       Value<String?> locationLabel,
+      Value<String?> referenceNumber,
       Value<int> rowid,
     });
 
@@ -8936,6 +9270,11 @@ class $$TransactionsTableFilterComposer
 
   ColumnFilters<String> get locationLabel => $composableBuilder(
     column: $table.locationLabel,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get referenceNumber => $composableBuilder(
+    column: $table.referenceNumber,
     builder: (column) => ColumnFilters(column),
   );
 }
@@ -9063,6 +9402,11 @@ class $$TransactionsTableOrderingComposer
     column: $table.locationLabel,
     builder: (column) => ColumnOrderings(column),
   );
+
+  ColumnOrderings<String> get referenceNumber => $composableBuilder(
+    column: $table.referenceNumber,
+    builder: (column) => ColumnOrderings(column),
+  );
 }
 
 class $$TransactionsTableAnnotationComposer
@@ -9172,6 +9516,11 @@ class $$TransactionsTableAnnotationComposer
     column: $table.locationLabel,
     builder: (column) => column,
   );
+
+  GeneratedColumn<String> get referenceNumber => $composableBuilder(
+    column: $table.referenceNumber,
+    builder: (column) => column,
+  );
 }
 
 class $$TransactionsTableTableManager
@@ -9234,6 +9583,7 @@ class $$TransactionsTableTableManager
                 Value<String?> sourceRecordId = const Value.absent(),
                 Value<bool> hasExplicitUserChoice = const Value.absent(),
                 Value<String?> locationLabel = const Value.absent(),
+                Value<String?> referenceNumber = const Value.absent(),
                 Value<int> rowid = const Value.absent(),
               }) => TransactionsCompanion(
                 id: id,
@@ -9259,6 +9609,7 @@ class $$TransactionsTableTableManager
                 sourceRecordId: sourceRecordId,
                 hasExplicitUserChoice: hasExplicitUserChoice,
                 locationLabel: locationLabel,
+                referenceNumber: referenceNumber,
                 rowid: rowid,
               ),
           createCompanionCallback:
@@ -9286,6 +9637,7 @@ class $$TransactionsTableTableManager
                 Value<String?> sourceRecordId = const Value.absent(),
                 Value<bool> hasExplicitUserChoice = const Value.absent(),
                 Value<String?> locationLabel = const Value.absent(),
+                Value<String?> referenceNumber = const Value.absent(),
                 Value<int> rowid = const Value.absent(),
               }) => TransactionsCompanion.insert(
                 id: id,
@@ -9311,6 +9663,7 @@ class $$TransactionsTableTableManager
                 sourceRecordId: sourceRecordId,
                 hasExplicitUserChoice: hasExplicitUserChoice,
                 locationLabel: locationLabel,
+                referenceNumber: referenceNumber,
                 rowid: rowid,
               ),
           withReferenceMapper: (p0) => p0
@@ -9816,6 +10169,7 @@ typedef $$CardStatementsTableCreateCompanionBuilder =
       required int statementBalancePaise,
       required int minimumDuePaise,
       Value<int?> aprBps,
+      Value<bool> isEmiOffer,
       Value<int> rowid,
     });
 typedef $$CardStatementsTableUpdateCompanionBuilder =
@@ -9828,6 +10182,7 @@ typedef $$CardStatementsTableUpdateCompanionBuilder =
       Value<int> statementBalancePaise,
       Value<int> minimumDuePaise,
       Value<int?> aprBps,
+      Value<bool> isEmiOffer,
       Value<int> rowid,
     });
 
@@ -9877,6 +10232,11 @@ class $$CardStatementsTableFilterComposer
 
   ColumnFilters<int> get aprBps => $composableBuilder(
     column: $table.aprBps,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<bool> get isEmiOffer => $composableBuilder(
+    column: $table.isEmiOffer,
     builder: (column) => ColumnFilters(column),
   );
 }
@@ -9929,6 +10289,11 @@ class $$CardStatementsTableOrderingComposer
     column: $table.aprBps,
     builder: (column) => ColumnOrderings(column),
   );
+
+  ColumnOrderings<bool> get isEmiOffer => $composableBuilder(
+    column: $table.isEmiOffer,
+    builder: (column) => ColumnOrderings(column),
+  );
 }
 
 class $$CardStatementsTableAnnotationComposer
@@ -9973,6 +10338,11 @@ class $$CardStatementsTableAnnotationComposer
 
   GeneratedColumn<int> get aprBps =>
       $composableBuilder(column: $table.aprBps, builder: (column) => column);
+
+  GeneratedColumn<bool> get isEmiOffer => $composableBuilder(
+    column: $table.isEmiOffer,
+    builder: (column) => column,
+  );
 }
 
 class $$CardStatementsTableTableManager
@@ -10020,6 +10390,7 @@ class $$CardStatementsTableTableManager
                 Value<int> statementBalancePaise = const Value.absent(),
                 Value<int> minimumDuePaise = const Value.absent(),
                 Value<int?> aprBps = const Value.absent(),
+                Value<bool> isEmiOffer = const Value.absent(),
                 Value<int> rowid = const Value.absent(),
               }) => CardStatementsCompanion(
                 id: id,
@@ -10030,6 +10401,7 @@ class $$CardStatementsTableTableManager
                 statementBalancePaise: statementBalancePaise,
                 minimumDuePaise: minimumDuePaise,
                 aprBps: aprBps,
+                isEmiOffer: isEmiOffer,
                 rowid: rowid,
               ),
           createCompanionCallback:
@@ -10042,6 +10414,7 @@ class $$CardStatementsTableTableManager
                 required int statementBalancePaise,
                 required int minimumDuePaise,
                 Value<int?> aprBps = const Value.absent(),
+                Value<bool> isEmiOffer = const Value.absent(),
                 Value<int> rowid = const Value.absent(),
               }) => CardStatementsCompanion.insert(
                 id: id,
@@ -10052,6 +10425,7 @@ class $$CardStatementsTableTableManager
                 statementBalancePaise: statementBalancePaise,
                 minimumDuePaise: minimumDuePaise,
                 aprBps: aprBps,
+                isEmiOffer: isEmiOffer,
                 rowid: rowid,
               ),
           withReferenceMapper: (p0) => p0
@@ -11445,6 +11819,7 @@ typedef $$WidgetPlacementsTableCreateCompanionBuilder =
       Value<int?> monthlyLimitPaise,
       Value<int?> statementDayOverride,
       Value<int> lowBalanceThresholdPaise,
+      Value<String> widgetMode,
       required String ownerToken,
       required DateTime updatedAt,
     });
@@ -11455,6 +11830,7 @@ typedef $$WidgetPlacementsTableUpdateCompanionBuilder =
       Value<int?> monthlyLimitPaise,
       Value<int?> statementDayOverride,
       Value<int> lowBalanceThresholdPaise,
+      Value<String> widgetMode,
       Value<String> ownerToken,
       Value<DateTime> updatedAt,
     });
@@ -11490,6 +11866,11 @@ class $$WidgetPlacementsTableFilterComposer
 
   ColumnFilters<int> get lowBalanceThresholdPaise => $composableBuilder(
     column: $table.lowBalanceThresholdPaise,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get widgetMode => $composableBuilder(
+    column: $table.widgetMode,
     builder: (column) => ColumnFilters(column),
   );
 
@@ -11538,6 +11919,11 @@ class $$WidgetPlacementsTableOrderingComposer
     builder: (column) => ColumnOrderings(column),
   );
 
+  ColumnOrderings<String> get widgetMode => $composableBuilder(
+    column: $table.widgetMode,
+    builder: (column) => ColumnOrderings(column),
+  );
+
   ColumnOrderings<String> get ownerToken => $composableBuilder(
     column: $table.ownerToken,
     builder: (column) => ColumnOrderings(column),
@@ -11578,6 +11964,11 @@ class $$WidgetPlacementsTableAnnotationComposer
 
   GeneratedColumn<int> get lowBalanceThresholdPaise => $composableBuilder(
     column: $table.lowBalanceThresholdPaise,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<String> get widgetMode => $composableBuilder(
+    column: $table.widgetMode,
     builder: (column) => column,
   );
 
@@ -11632,6 +12023,7 @@ class $$WidgetPlacementsTableTableManager
                 Value<int?> monthlyLimitPaise = const Value.absent(),
                 Value<int?> statementDayOverride = const Value.absent(),
                 Value<int> lowBalanceThresholdPaise = const Value.absent(),
+                Value<String> widgetMode = const Value.absent(),
                 Value<String> ownerToken = const Value.absent(),
                 Value<DateTime> updatedAt = const Value.absent(),
               }) => WidgetPlacementsCompanion(
@@ -11640,6 +12032,7 @@ class $$WidgetPlacementsTableTableManager
                 monthlyLimitPaise: monthlyLimitPaise,
                 statementDayOverride: statementDayOverride,
                 lowBalanceThresholdPaise: lowBalanceThresholdPaise,
+                widgetMode: widgetMode,
                 ownerToken: ownerToken,
                 updatedAt: updatedAt,
               ),
@@ -11650,6 +12043,7 @@ class $$WidgetPlacementsTableTableManager
                 Value<int?> monthlyLimitPaise = const Value.absent(),
                 Value<int?> statementDayOverride = const Value.absent(),
                 Value<int> lowBalanceThresholdPaise = const Value.absent(),
+                Value<String> widgetMode = const Value.absent(),
                 required String ownerToken,
                 required DateTime updatedAt,
               }) => WidgetPlacementsCompanion.insert(
@@ -11658,6 +12052,7 @@ class $$WidgetPlacementsTableTableManager
                 monthlyLimitPaise: monthlyLimitPaise,
                 statementDayOverride: statementDayOverride,
                 lowBalanceThresholdPaise: lowBalanceThresholdPaise,
+                widgetMode: widgetMode,
                 ownerToken: ownerToken,
                 updatedAt: updatedAt,
               ),

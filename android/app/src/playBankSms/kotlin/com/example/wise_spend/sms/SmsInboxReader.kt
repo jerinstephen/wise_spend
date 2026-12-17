@@ -11,7 +11,7 @@ import org.json.JSONObject
 
 object SmsInboxReader {
     private val financeRegex = Regex(
-        "(rs\\.?|inr|₹|debited|credited|upi|card|a/c|acct|avl bal)",
+        "(rs\\.?|inr|₹|debited|credited|upi|card|a/c|acct|avl bal|available|outstanding|statement|total due|amount due|hdfc|kotak|sbi|icici|axis)",
         RegexOption.IGNORE_CASE
     )
 

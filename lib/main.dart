@@ -7,6 +7,7 @@ import 'package:go_router/go_router.dart';
 import 'package:workmanager/workmanager.dart';
 
 import 'core/time_utils.dart';
+import 'core/workbench_theme.dart';
 import 'data/database/workbench_database.dart';
 import 'data/repositories/workbench_store.dart';
 import 'features/shared/workbench_widgets.dart';
@@ -37,7 +38,8 @@ void workbenchBackgroundDispatcher() {
           accounts: accounts,
           placements: placements,
           now: now,
-          isMasked: prefs.amountsHidden || prefs.pinEnabled,
+          isMasked: prefs.widgetAmountsHidden || prefs.pinEnabled,
+          isPinLocked: prefs.pinEnabled,
           themeMode: prefs.themeName,
           defaultMonthlyLimitPaise: prefs.monthlyLimitPaise,
         );
@@ -99,31 +101,11 @@ class SmsWorkbenchApp extends ConsumerWidget {
       _ => ThemeMode.system,
     };
 
-    final lightTheme = ThemeData(
-      useMaterial3: true,
-      colorScheme: ColorScheme.fromSeed(
-        seedColor: const Color(0xFF0F6B5B),
-        brightness: Brightness.light,
-      ),
+    final lightTheme = buildWorkbenchTheme(brightness: Brightness.light);
+    final darkTheme = buildWorkbenchTheme(
+      brightness: Brightness.dark,
+      isAmoled: themeName == 'amoled',
     );
-
-    final baseDark = ThemeData(
-      useMaterial3: true,
-      colorScheme: ColorScheme.fromSeed(
-        seedColor: const Color(0xFF56D4BE),
-        brightness: Brightness.dark,
-      ),
-    );
-
-    final darkTheme = themeName == 'amoled'
-        ? baseDark.copyWith(
-            scaffoldBackgroundColor: Colors.black,
-            colorScheme: baseDark.colorScheme.copyWith(
-              surface: Colors.black,
-              surfaceContainerLow: const Color(0xFF0B0B0B),
-            ),
-          )
-        : baseDark;
 
     return MaterialApp.router(
       title: 'SMS Workbench',
