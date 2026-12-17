@@ -1,0 +1,109 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/card_bill_root"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:orientation="vertical"
+    android:padding="16dp"
+    android:background="@drawable/widget_bg_dark">
+
+    <!-- Header -->
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:orientation="horizontal"
+        android:gravity="center_vertical">
+
+        <TextView
+            android:id="@+id/card_bill_header"
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:text="Outstanding · Card"
+            android:textSize="12sp"
+            android:textColor="#A29BA9"
+            android:maxLines="1"
+            android:ellipsize="end" />
+
+        <TextView
+            android:id="@+id/card_bill_due"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:text="Bill In 19 Days"
+            android:textSize="12sp"
+            android:textColor="#F4EFF6" />
+    </LinearLayout>
+
+    <!-- Hero Outstanding -->
+    <TextView
+        android:id="@+id/card_bill_outstanding"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="4dp"
+        android:text="₹0"
+        android:textSize="28sp"
+        android:textStyle="bold"
+        android:textColor="#E06C6C" />
+
+    <!-- Dual Segment Bar (Billed = primary, Unbilled = secondary) -->
+    <ProgressBar
+        android:id="@+id/card_bill_progress"
+        style="?android:attr/progressBarStyleHorizontal"
+        android:layout_width="match_parent"
+        android:layout_height="7dp"
+        android:layout_marginTop="10dp"
+        android:progressDrawable="@drawable/widget_progress_coral"
+        android:max="100"
+        android:progress="0"
+        android:secondaryProgress="100" />
+
+    <!-- Billed vs Unbilled Breakdown Row -->
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="8dp"
+        android:orientation="horizontal">
+
+        <TextView
+            android:id="@+id/card_bill_billed"
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:text="● Billed ₹0"
+            android:textSize="11.5sp"
+            android:textColor="#E06C6C" />
+
+        <TextView
+            android:id="@+id/card_bill_unbilled"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:text="● Unbilled ₹0"
+            android:textSize="11.5sp"
+            android:textColor="#E6C2D0" />
+    </LinearLayout>
+
+    <!-- Card Plan Footer -->
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="10dp"
+        android:orientation="horizontal">
+
+        <TextView
+            android:id="@+id/card_bill_plan_spent"
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:text="Card Plan ₹0"
+            android:textSize="11.5sp"
+            android:textColor="#A29BA9" />
+
+        <TextView
+            android:id="@+id/card_bill_plan_left"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:text="Set Limit"
+            android:textSize="11.5sp"
+            android:textColor="#A29BA9" />
+    </LinearLayout>
+</LinearLayout>

@@ -900,5 +900,117 @@ void main() {
       expect(rolled.matchedTransactionId, isNull);
       expect(rolled.frequency, CommitmentFrequency.monthly.storageKey);
     });
+
+    test('Widget Set (1 Money, 2 Card Bill, 3 Today) populates PDF fields accurately', () async {
+      final db = WorkbenchDatabase(NativeDatabase.memory());
+      addTearDown(db.close);
+      final fixedClock = Clock.fixed(DateTime.utc(2026, 12, 6, 12, 0));
+      final store = WorkbenchStore(db: db, activeClock: fixedClock);
+
+      await store.setPreference(
+        'nextPaydayAt',
+        DateTime.utc(2027, 1, 1, 0, 0).toIso8601String(),
+      );
+      await store.addOrUpdateAccount(
+        const AccountRecord(
+          id: 'b_hdfc',
+          name: 'HDFC Bank',
+          institution: 'HDFC',
+          last4: '1234',
+          kind: AccountKind.bank,
+        ),
+      );
+      await store.addBalanceObservation(
+        BalanceObservation(
+          id: 'obs_b1',
+          accountId: 'b_hdfc',
+          observedAt: DateTime.utc(2026, 12, 6, 8, 0),
+          balancePaise: 3245000, // ₹32,450
+        ),
+      );
+      await store.addOrUpdateAccount(
+        const AccountRecord(
+          id: 'cc_4821',
+          name: 'HDFC Card',
+          institution: 'HDFC',
+          last4: '4821',
+          kind: AccountKind.creditCard,
+          creditLimitPaise: 10000000,
+          statementCloseDay: 19,
+        ),
+      );
+      await store.addManualTransaction(
+        FinancialTransaction(
+          id: 'tx_c1',
+          fingerprint: 'tx_c1',
+          accountId: 'cc_4821',
+          flow: FlowType.spend,
+          amountPaise: 1460000, // ₹14,600 unbilled
+          isDebit: true,
+          paymentMethod: PaymentMethod.creditCard,
+          category: 'Shopping',
+          payee: 'Merchant',
+          effectiveAt: DateTime.utc(2026, 12, 5, 10, 0),
+        ),
+      );
+      await store.addManualTransaction(
+        FinancialTransaction(
+          id: 'tx_today',
+          fingerprint: 'tx_today',
+          accountId: 'b_hdfc',
+          flow: FlowType.spend,
+          amountPaise: 200000, // ₹2,000 today (over daily pace!)
+          isDebit: true,
+          paymentMethod: PaymentMethod.upi,
+          category: 'Food',
+          payee: 'Dinner',
+          effectiveAt: DateTime.utc(2026, 12, 6, 11, 0),
+        ),
+      );
+
+      final snap = await store.resolveLedger(
+        insightsYear: 2026,
+        insightsMonth: 12,
+        useIsolate: false,
+      );
+      final accts = await store.getAccounts();
+      final nowIst = tz.TZDateTime(ist, 2026, 12, 6, 17, 30);
+
+      final moneyPayload = WidgetStateLoader.buildPayload(
+        widgetId: 1,
+        snapshot: snap,
+        accounts: accts,
+        transactions: snap.resolvedTransactions,
+        now: nowIst,
+        isMasked: false,
+        themeMode: 'dark',
+        mode: MoneyWidgetMode.summary,
+        monthlyLimitPaise: 3000000,
+      );
+      final moneyJson = moneyPayload.toNativeJson();
+      expect(moneyJson['todayStatusPill'], 'Over Today');
+      expect(moneyJson['isOverToday'], isTrue);
+      expect(moneyJson['freeAfterBillsDisplay'], '₹15,850');
+      expect(moneyJson['spentSinceBillDisplay'], '−₹14,600');
+      expect(moneyJson['salaryDateLabel'], '1 Jan');
+      expect(moneyJson['billCloseDateLabel'], '19 Dec');
+
+      final cardPayload = WidgetStateLoader.buildPayload(
+        widgetId: 2,
+        snapshot: snap,
+        accounts: accts,
+        transactions: snap.resolvedTransactions,
+        now: nowIst,
+        isMasked: false,
+        themeMode: 'dark',
+        mode: MoneyWidgetMode.cardPayday,
+        monthlyLimitPaise: 2000000,
+      );
+      final cardJson = cardPayload.toNativeJson();
+      expect(cardJson['cardScopeShort'], 'Card ••4821');
+      expect(cardJson['unbilledDisplay'], '−₹14,600');
+      expect(cardJson['totalOutstandingDisplay'], '−₹14,600');
+      expect(cardJson['cardPlanLeftDisplay'], '₹85,400 Left');
+    });
   });
 }

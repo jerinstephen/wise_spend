@@ -46,6 +46,42 @@
                 android:resource="@xml/money_widget_info"/>
         </receiver>
 
+        <receiver
+            android:name="com.example.wise_spend.widget.CardBillWidgetProvider"
+            android:exported="true"
+            android:label="@string/card_bill_widget_name">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE"/>
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/card_bill_widget_info"/>
+        </receiver>
+
+        <receiver
+            android:name="com.example.wise_spend.widget.TodayStripWidgetProvider"
+            android:exported="true"
+            android:label="@string/today_strip_widget_name">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE"/>
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/today_strip_widget_info"/>
+        </receiver>
+
+        <receiver
+            android:name="com.example.wise_spend.widget.LeftMonthWidgetProvider"
+            android:exported="true"
+            android:label="@string/left_month_widget_name">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE"/>
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/left_month_widget_info"/>
+        </receiver>
+
         <activity
             android:name="com.example.wise_spend.widget.MoneyWidgetConfigActivity"
             android:exported="true"

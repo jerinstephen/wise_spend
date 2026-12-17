@@ -250,6 +250,17 @@ class AppPreferences extends Table {
   Set<Column> get primaryKey => {key};
 }
 
+@DataClassName('VendorRow')
+class Vendors extends Table {
+  TextColumn get aliasKey => text()();
+  TextColumn get name => text()();
+  TextColumn get category => text()();
+  TextColumn get origin => text()();
+
+  @override
+  Set<Column> get primaryKey => {aliasKey};
+}
+
 @DriftDatabase(
   tables: [
     SourceArchives,
@@ -267,6 +278,7 @@ class AppPreferences extends Table {
     WidgetPlacements,
     SavedSummaries,
     AppPreferences,
+    Vendors,
   ],
 )
 class WorkbenchDatabase extends _$WorkbenchDatabase {

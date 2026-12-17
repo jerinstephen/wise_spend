@@ -69,6 +69,15 @@ class MoneyWidgetPayload {
     this.billsRemainingPaise = 0,
     this.earliestDueDateLabel,
     this.leftForMonthPaise,
+    this.dailyPaceAllowedPaise,
+    this.afterCommitmentsPaise,
+    this.billCloseDateLabel,
+    this.salaryInDaysLabel,
+    this.salaryDateLabel,
+    this.cardScopeShort,
+    this.cardBilledWeight = 0,
+    this.cardUnbilledWeight = 100,
+    this.cardPlanLimitPaise,
     this.isEmptyCardState = false,
     this.isPinLocked = false,
   });
@@ -99,6 +108,15 @@ class MoneyWidgetPayload {
   final int billsRemainingPaise;
   final String? earliestDueDateLabel;
   final int? leftForMonthPaise;
+  final int? dailyPaceAllowedPaise;
+  final int? afterCommitmentsPaise;
+  final String? billCloseDateLabel;
+  final String? salaryInDaysLabel;
+  final String? salaryDateLabel;
+  final String? cardScopeShort;
+  final int cardBilledWeight;
+  final int cardUnbilledWeight;
+  final int? cardPlanLimitPaise;
   final bool isEmptyCardState;
   final bool isPinLocked;
 
@@ -111,21 +129,38 @@ class MoneyWidgetPayload {
         'widgetId': widgetId,
         'headerDateLabel': headerDateLabel,
         'limitStatus': isPinLocked ? 'Locked' : 'Hidden',
+        'todayStatusPill': isPinLocked ? 'Locked' : 'Hidden',
+        'isOverToday': false,
         'todayDisplay': '••••',
         'todaySplitDisplay': 'Balances Hidden',
+        'dailyPaceAllowedDisplay': '••••',
+        'todayPaceDeltaDisplay': '••••',
         'unbilledDisplay': '••••',
+        'billedDisplay': '••••',
         'periodSpendDisplay': '••••',
         'limitDisplay': '••••',
         'remainingDisplay':
             isPinLocked ? 'Unlock To View' : 'Amounts Hidden In Widgets',
         'isOverLimit': false,
         'progressRatio': 0.0,
+        'freeAfterBillsDisplay': '••••',
+        'freeAfterBillsPositive': true,
+        'spentSinceBillDisplay': '••••',
         'billInLabel': '••',
+        'billCloseDateLabel': '••',
+        'salaryInDaysLabel': '••',
+        'salaryDateLabel': '••',
         'bankBalanceDisplay': '••••',
         'totalOutstandingDisplay': '••••',
         'billsRemainingDisplay': '••••',
         'earliestDueDateLabel': '••',
         'leftForMonthDisplay': '••••',
+        'cardScopeShort': cardScopeShort ?? 'Card ••••',
+        'cardBilledWeight': 50,
+        'cardUnbilledWeight': 50,
+        'cardPlanLimitDisplay': '••••',
+        'cardPlanLeftDisplay': '••••',
+        'cardPlanOver': false,
         'lowBalanceAlert': false,
         'isMasked': true,
         'isPinLocked': isPinLocked,
@@ -144,21 +179,43 @@ class MoneyWidgetPayload {
         'widgetId': widgetId,
         'headerDateLabel': headerDateLabel,
         'limitStatus': 'No Cards',
+        'todayStatusPill': 'No Cards',
+        'isOverToday': false,
         'todayDisplay': '₹0',
         'todaySplitDisplay': 'No Visible Credit Cards',
+        'dailyPaceAllowedDisplay': '',
+        'todayPaceDeltaDisplay': 'Set Up Card',
         'unbilledDisplay': '₹0',
+        'billedDisplay': '₹0',
         'periodSpendDisplay': '₹0',
         'limitDisplay': 'No Cards',
         'remainingDisplay': 'No Cards / Set Up',
         'isOverLimit': false,
         'progressRatio': 0.0,
+        'freeAfterBillsDisplay': afterCommitmentsPaise != null
+            ? MoneyFormat.formatPaise(afterCommitmentsPaise!)
+            : 'Unavailable',
+        'freeAfterBillsPositive': (afterCommitmentsPaise ?? 0) >= 0,
+        'spentSinceBillDisplay': '₹0',
         'billInLabel': 'Set Up',
+        'billCloseDateLabel': '',
+        'salaryInDaysLabel': salaryInDaysLabel ?? 'Set Payday',
+        'salaryDateLabel': salaryDateLabel ?? '',
         'bankBalanceDisplay': bankBalancePaise != null
             ? MoneyFormat.formatPaise(bankBalancePaise!)
             : 'Unavailable',
         'totalOutstandingDisplay': '₹0',
         'billsRemainingDisplay': '₹0',
         'earliestDueDateLabel': 'None',
+        'leftForMonthDisplay': leftForMonthPaise != null
+            ? MoneyFormat.formatPaise(leftForMonthPaise!)
+            : 'Set Salary In Plan',
+        'cardScopeShort': 'No Cards',
+        'cardBilledWeight': 0,
+        'cardUnbilledWeight': 100,
+        'cardPlanLimitDisplay': 'No Limit',
+        'cardPlanLeftDisplay': 'Set Up In App',
+        'cardPlanOver': false,
         'lowBalanceAlert': false,
         'isMasked': false,
         'isPinLocked': false,
@@ -179,19 +236,54 @@ class MoneyWidgetPayload {
       (_, final int rem) => '${MoneyFormat.formatPaise(rem)} Left',
     };
 
+    final pace = dailyPaceAllowedPaise;
+    final bool isOverToday =
+        pace != null && pace > 0 && todayCombinedSpendPaise > pace;
+    final todayStatusPill = isOverToday ? 'Over Today' : limitStatus.label;
+    final dailyAllowedStr = pace != null && pace > 0
+        ? '${MoneyFormat.formatPaise(pace)} A Day Allowed'
+        : 'Set Payday Pace';
+    final todayDeltaBadge = (pace != null && pace > 0)
+        ? (isOverToday
+            ? '${MoneyFormat.formatPaise(todayCombinedSpendPaise - pace)} Over ${MoneyFormat.formatPaise(pace)}'
+            : '${MoneyFormat.formatPaise(pace - todayCombinedSpendPaise)} Left Of ${MoneyFormat.formatPaise(pace)}')
+        : 'Pace Not Set';
+
+    final effCardLimit = cardPlanLimitPaise ?? personalLimitPaise;
+    final String cardPlanLeftDisplay;
+    final bool cardPlanOver;
+    if (effCardLimit != null && effCardLimit > 0) {
+      final diff = effCardLimit - unbilledCardSpendPaise;
+      cardPlanOver = diff < 0;
+      cardPlanLeftDisplay = cardPlanOver
+          ? '${MoneyFormat.formatPaise(diff.abs())} Over'
+          : '${MoneyFormat.formatPaise(diff)} Left';
+    } else {
+      cardPlanOver = false;
+      cardPlanLeftDisplay = 'Set Limit';
+    }
+
     return {
       'widgetId': widgetId,
       'headerDateLabel': headerDateLabel,
       'limitStatus': limitStatus.label,
+      'todayStatusPill': todayStatusPill,
+      'isOverToday': isOverToday,
       'todayCombinedSpendPaise': todayCombinedSpendPaise,
       'todayDisplay': MoneyFormat.formatPaise(
         todayCombinedSpendPaise,
         useTrueMinusForPositive: true,
       ),
       'todaySplitDisplay':
-          'Card ${MoneyFormat.formatPaise(todayCardSpendPaise, useTrueMinusForPositive: true)} · UPI ${MoneyFormat.formatPaise(todayUpiSpendPaise, useTrueMinusForPositive: true)}',
+          '${MoneyFormat.formatPaise(todayCardSpendPaise, useTrueMinusForPositive: true)} Card · ${MoneyFormat.formatPaise(todayUpiSpendPaise, useTrueMinusForPositive: true)} UPI',
+      'dailyPaceAllowedDisplay': dailyAllowedStr,
+      'todayPaceDeltaDisplay': todayDeltaBadge,
       'unbilledDisplay': MoneyFormat.formatPaise(
         unbilledCardSpendPaise,
+        useTrueMinusForPositive: true,
+      ),
+      'billedDisplay': MoneyFormat.formatPaise(
+        billsRemainingPaise,
         useTrueMinusForPositive: true,
       ),
       'periodSpendDisplay': MoneyFormat.formatPaise(
@@ -204,7 +296,18 @@ class MoneyWidgetPayload {
       'remainingDisplay': remainingLabel,
       'isOverLimit': isOverLimit,
       'progressRatio': progressRatio.clamp(0.0, 1.0),
+      'freeAfterBillsDisplay': afterCommitmentsPaise != null
+          ? MoneyFormat.formatPaise(afterCommitmentsPaise!)
+          : 'Unavailable',
+      'freeAfterBillsPositive': (afterCommitmentsPaise ?? 0) >= 0,
+      'spentSinceBillDisplay': MoneyFormat.formatPaise(
+        unbilledCardSpendPaise,
+        useTrueMinusForPositive: true,
+      ),
       'billInLabel': billInLabel,
+      'billCloseDateLabel': billCloseDateLabel ?? '',
+      'salaryInDaysLabel': salaryInDaysLabel ?? 'Set Payday',
+      'salaryDateLabel': salaryDateLabel ?? '',
       'bankBalanceDisplay': bankBalancePaise != null
           ? MoneyFormat.formatPaise(bankBalancePaise!)
           : 'Unavailable',
@@ -220,6 +323,14 @@ class MoneyWidgetPayload {
       'leftForMonthDisplay': leftForMonthPaise != null
           ? MoneyFormat.formatPaise(leftForMonthPaise!)
           : 'Set Salary In Plan',
+      'cardScopeShort': cardScopeShort ?? scopeLabel,
+      'cardBilledWeight': cardBilledWeight,
+      'cardUnbilledWeight': cardUnbilledWeight,
+      'cardPlanLimitDisplay': effCardLimit != null
+          ? MoneyFormat.formatPaise(effCardLimit)
+          : 'No Limit',
+      'cardPlanLeftDisplay': cardPlanLeftDisplay,
+      'cardPlanOver': cardPlanOver,
       'lowBalanceAlert': lowBalanceAlert,
       'isMasked': false,
       'isPinLocked': false,
@@ -495,6 +606,40 @@ class WidgetStateLoader {
     final headerDateLabel =
         '${weekdays[now.weekday - 1]}, ${now.day} ${months[now.month - 1]}';
 
+    final int? cardPlanLimitPaise = selectedCard?.creditLimitPaise ??
+        (mode == MoneyWidgetMode.cardPayday
+            ? visibleCards.firstOrNull?.creditLimitPaise
+            : null);
+    final String cardScopeShort = selectedCard != null
+        ? 'Card ••${selectedCard.last4}'
+        : (mode == MoneyWidgetMode.cardPayday && visibleCards.isNotEmpty
+            ? 'Card ••${visibleCards.first.last4}'
+            : (visibleCards.length == 1
+                ? 'Card ••${visibleCards.first.last4}'
+                : (visibleCards.isEmpty ? 'No Cards' : '${visibleCards.length} Cards')));
+
+    final totalDebtParts = billsRemainingPaise + unbilledCardSpendPaise;
+    final int cardBilledWeight = totalDebtParts > 0
+        ? ((billsRemainingPaise * 100) / totalDebtParts).round().clamp(0, 100)
+        : 0;
+    final int cardUnbilledWeight =
+        totalDebtParts > 0 ? (100 - cardBilledWeight).clamp(0, 100) : 100;
+
+    final closeLocal = WorkbenchTime.toLocal(
+      billCycleWindow.nextCloseDate,
+      now.location,
+    );
+    final billCloseDateLabel =
+        '${closeLocal.day} ${months[closeLocal.month - 1]}';
+
+    final paceSummary = snapshot.dailyPaceSummary;
+    final String? salaryInDaysLabel = paceSummary != null
+        ? '${paceSummary.daysToPayday} ${paceSummary.daysToPayday == 1 ? 'Day' : 'Days'}'
+        : null;
+    final String? salaryDateLabel = paceSummary != null
+        ? '${paceSummary.nextPaydayDate.day} ${months[paceSummary.nextPaydayDate.month - 1]}'
+        : null;
+
     return MoneyWidgetPayload(
       widgetId: widgetId,
       headerDateLabel: headerDateLabel,
@@ -522,6 +667,16 @@ class WidgetStateLoader {
       billsRemainingPaise: billsRemainingPaise,
       earliestDueDateLabel: earliestDueDateLabel,
       leftForMonthPaise: snapshot.commitmentEvaluation.leftForMonthPaise,
+      dailyPaceAllowedPaise: paceSummary?.dailyPacePaise,
+      afterCommitmentsPaise:
+          snapshot.commitmentEvaluation.afterCommitmentsPaise,
+      billCloseDateLabel: billCloseDateLabel,
+      salaryInDaysLabel: salaryInDaysLabel,
+      salaryDateLabel: salaryDateLabel,
+      cardScopeShort: cardScopeShort,
+      cardBilledWeight: cardBilledWeight,
+      cardUnbilledWeight: cardUnbilledWeight,
+      cardPlanLimitPaise: cardPlanLimitPaise,
       isEmptyCardState: isEmptyCardState,
       isPinLocked: isPinLocked ?? isMasked,
     );
@@ -534,7 +689,12 @@ class WidgetStateRepository {
   static const String _iOSWidgetName = 'MoneyWidget';
   static const String _appGroupId = 'group.com.wisespend.app.moneywidget';
 
-  Future<void> publishPayloads(List<MoneyWidgetPayload> payloads) async {
+  Future<void> publishPayloads(
+    List<MoneyWidgetPayload> payloads, {
+    MoneyWidgetPayload? cardBillDefault,
+    MoneyWidgetPayload? todayStripDefault,
+    MoneyWidgetPayload? leftMonthDefault,
+  }) async {
     if (kIsWeb || (!Platform.isAndroid && !Platform.isIOS)) {
       return;
     }
@@ -549,17 +709,42 @@ class WidgetStateRepository {
           jsonEncode(primary.toNativeJson()),
         );
       }
+      if (cardBillDefault != null) {
+        await HomeWidget.saveWidgetData<String>(
+          'widget_card_bill_default',
+          jsonEncode(cardBillDefault.toNativeJson()),
+        );
+      }
+      if (todayStripDefault != null) {
+        await HomeWidget.saveWidgetData<String>(
+          'widget_today_strip_default',
+          jsonEncode(todayStripDefault.toNativeJson()),
+        );
+      }
+      if (leftMonthDefault != null) {
+        await HomeWidget.saveWidgetData<String>(
+          'widget_left_month_default',
+          jsonEncode(leftMonthDefault.toNativeJson()),
+        );
+      }
       for (final p in payloads) {
         await HomeWidget.saveWidgetData<String>(
           'money_widget_${p.widgetId}',
           jsonEncode(p.toNativeJson()),
         );
       }
-      await HomeWidget.updateWidget(
-        androidName: _androidProviderName,
-        qualifiedAndroidName: 'com.example.wise_spend.widget.MoneyWidgetProvider',
-        iOSName: _iOSWidgetName,
-      );
+      for (final qualified in const [
+        'com.example.wise_spend.widget.MoneyWidgetProvider',
+        'com.example.wise_spend.widget.CardBillWidgetProvider',
+        'com.example.wise_spend.widget.TodayStripWidgetProvider',
+        'com.example.wise_spend.widget.LeftMonthWidgetProvider',
+      ]) {
+        await HomeWidget.updateWidget(
+          androidName: _androidProviderName,
+          qualifiedAndroidName: qualified,
+          iOSName: _iOSWidgetName,
+        );
+      }
     } on MissingPluginException {
       // Safe no-op in widget tests or desktop hosts without native plugin.
     } catch (_) {
@@ -617,7 +802,49 @@ class WidgetUpdater {
       );
     }).toList(growable: false);
 
-    await _repo.publishPayloads(payloads);
+    final cardBillDefault = WidgetStateLoader.buildPayload(
+      widgetId: -2,
+      snapshot: snapshot,
+      accounts: accounts,
+      transactions: snapshot.resolvedTransactions,
+      now: now,
+      isMasked: isMasked,
+      isPinLocked: isPinLocked,
+      mode: MoneyWidgetMode.cardPayday,
+      themeMode: themeMode,
+      monthlyLimitPaise: defaultMonthlyLimitPaise,
+    );
+    final todayStripDefault = WidgetStateLoader.buildPayload(
+      widgetId: -3,
+      snapshot: snapshot,
+      accounts: accounts,
+      transactions: snapshot.resolvedTransactions,
+      now: now,
+      isMasked: isMasked,
+      isPinLocked: isPinLocked,
+      mode: MoneyWidgetMode.summary,
+      themeMode: themeMode,
+      monthlyLimitPaise: defaultMonthlyLimitPaise,
+    );
+    final leftMonthDefault = WidgetStateLoader.buildPayload(
+      widgetId: -4,
+      snapshot: snapshot,
+      accounts: accounts,
+      transactions: snapshot.resolvedTransactions,
+      now: now,
+      isMasked: isMasked,
+      isPinLocked: isPinLocked,
+      mode: MoneyWidgetMode.leftForMonth,
+      themeMode: themeMode,
+      monthlyLimitPaise: defaultMonthlyLimitPaise,
+    );
+
+    await _repo.publishPayloads(
+      payloads,
+      cardBillDefault: cardBillDefault,
+      todayStripDefault: todayStripDefault,
+      leftMonthDefault: leftMonthDefault,
+    );
     return payloads;
   }
 }

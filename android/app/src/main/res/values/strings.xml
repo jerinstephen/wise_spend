@@ -1,5 +1,11 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="money_widget_name">Money Widget</string>
-    <string name="money_widget_description">Track today\'s card and UPI spend, budget pace, bill countdown, and bank balance.</string>
+    <string name="money_widget_name">1 Money (4×3)</string>
+    <string name="money_widget_description">Answers all five questions: spent today, budget pace, free after bills, spent since bill, and bill/salary countdowns.</string>
+    <string name="card_bill_widget_name">2 Card Bill (4×2)</string>
+    <string name="card_bill_widget_description">What you owe the bank: total card outstanding, billed vs. unbilled split, and card plan progress.</string>
+    <string name="today_strip_widget_name">3 Today (4×1)</string>
+    <string name="today_strip_widget_description">One-glance strip of today\'s spending, Card vs. UPI split, and daily pace status.</string>
+    <string name="left_month_widget_name">4 Left This Month (4×1)</string>
+    <string name="left_month_widget_description">Private monthly outlook after EMIs, loans, commitments, and card outstandings.</string>
 </resources>
