@@ -337,7 +337,7 @@ class NotificationAlertEngine {
     bool masked = false,
   }) {
     final pace = snapshot.dailyPaceSummary;
-    if (pace == null) return null;
+    if (pace == null || snapshot.resolvedTransactions.isEmpty) return null;
     final yesterdayPaise = pace.spentYesterdayPaise;
     final allowedPaise = pace.dailyPacePaise ?? 0;
     if (yesterdayPaise == 0 && allowedPaise == 0) return null;

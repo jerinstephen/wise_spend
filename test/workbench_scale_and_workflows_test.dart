@@ -808,11 +808,14 @@ void main() {
 
       await tester.scrollUntilVisible(
         find.text('Notification Alerts & Feed'),
-        300,
+        200,
         scrollable: find.byType(Scrollable).last,
       );
+      await tester.ensureVisible(find.text('Notification Alerts & Feed'));
+      await tester.pump();
       await tester.tap(find.text('Notification Alerts & Feed'));
       await _pumpUntil(tester, find.text('Notification Alerts'));
+      expect(find.text('Notification Alerts'), findsOneWidget);
 
       expect(find.textContaining('Spent At Swiggy', findRichText: true), findsOneWidget);
       expect(find.textContaining('HDFC Bank Code Received', findRichText: true), findsOneWidget);
